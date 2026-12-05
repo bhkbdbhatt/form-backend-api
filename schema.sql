@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   ip TEXT,
   user_agent TEXT,
   created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
-  FOREIGN KEY (form_id) REFERENCES forms(id)
+  FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
 );
 
 -- Usage tracking per month
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS usage (
   month TEXT NOT NULL, -- YYYY-MM
   count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (form_id, month),
-  FOREIGN KEY (form_id) REFERENCES forms(id)
+  FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE
 );
 
 -- Indexes

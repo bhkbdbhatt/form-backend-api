@@ -1,72 +1,180 @@
-import { Hono } from 'hono';
+﻿import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
-import { Env, Form, SubmissionRow } from './types';
-import { getMonthKey, generateId, getClientInfo } from './utils';
+import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
+import { getMonthKey, generateId, getClientInfo, isPlainObject, parsePagination } from './utils';
 import { checkAndIncrementUsage, sendEmailNotification, sendWebhook } from './services';
 
-const app = new Hono<{ Bindings: Env }>();
+type AppEnv = { Bindings: Env; Variables: { form: Form } };
+
+const app = new Hono<AppEnv>();
 
 // Enable CORS for frontend submissions
 app.use('/*', cors());
+
+function errorResponse(c: any, code: string, message: string, status: number, details?: unknown) {
+  const payload: ApiErrorBody = {
+    error: {
+      code,
+      message,
+      ...(details === undefined ? {} : { details }),
+    },
+  };
+  return c.json(payload, status);
+}
+
+function toSubmission(row: SubmissionRow): Submission {
+  let data: unknown = null;
+  try {
+    data = JSON.parse(row.data);
+  } catch {
+    data = null;
+  }
+  return {
+    id: row.id,
+    form_id: row.form_id,
+    data,
+    ip: row.ip ?? null,
+    user_agent: row.user_agent ?? null,
+    created_at: row.created_at,
+  };
+}
 
 app.get('/', (c) => {
   return c.json({
     name: 'form-backend-api',
     status: 'ok',
-    docs: '/docs'
+    docs: {
+      submit: 'POST /forms/:formId/submissions',
+      listSubmissions: 'GET /forms/:formId/submissions',
+      getSubmission: 'GET /forms/:formId/submissions/:submissionId',
+    },
+    // Backward-compatible aliases kept for existing clients.
+    aliases: {
+      legacySubmit: 'POST /form/:form_id',
+      legacyList: 'GET /form/:form_id/submissions',
+      legacyGet: 'GET /form/:form_id/submissions/:id',
+    },
   });
 });
 
-// POST /form/:form_id - Accept any JSON body (public write key = form_id)
-app.post('/form/:form_id', async (c) => {
-  const formId = c.req.param('form_id');
-  const db = c.env.DB;
+app.get('/docs', (c) => {
+  return c.json({
+    name: 'form-backend-api',
+    version: '1.0.0',
+    authentication: {
+      type: 'bearer',
+      header: 'Authorization: Bearer <api_key>',
+      requiredFor: ['GET /forms/:formId/submissions', 'GET /forms/:formId/submissions/:submissionId'],
+    },
+    endpoints: [
+      {
+        method: 'POST',
+        path: '/forms/:formId/submissions',
+        description: 'Create a submission for a form. Public endpoint; formId acts as the write key.',
+        body: 'Any JSON object',
+        success: { status: 201, body: '{ success: true, submission: { id, form_id, created_at } }' },
+      },
+      {
+        method: 'GET',
+        path: '/forms/:formId/submissions',
+        description: 'List submissions (paginated).',
+        auth: true,
+        query: { page: 'number (default 1)', pageSize: 'number (default 20, max 100)' },
+      },
+      {
+        method: 'GET',
+        path: '/forms/:formId/submissions/:submissionId',
+        description: 'Get a single submission.',
+        auth: true,
+      },
+    ],
+    errors: {
+      format: '{ "error": { "code": string, "message": string, "details"?: unknown } }',
+      codes: ['BAD_REQUEST', 'UNAUTHORIZED', 'NOT_FOUND', 'VALIDATION_ERROR', 'TOO_MANY_REQUESTS', 'INTERNAL_ERROR'],
+    },
+  });
+});
 
-  // Get form config
-  const form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
-  
+async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | null> {
+  let form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+  if (form) return form;
+
+  // MVP convenience: auto-create form on first submission.
+  // In production, forms should be provisioned via an admin flow.
+  const apiKey = generateId();
+  await db
+    .prepare('INSERT INTO forms (id, api_key, plan, monthly_limit) VALUES (?, ?, ?, ?)')
+    .bind(formId, apiKey, 'free', 100)
+    .run();
+
+  form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+  return form ?? null;
+}
+
+async function handleCreateSubmission(c: any, formId: string) {
+  const db = c.env.DB as D1Database;
+  const form = await getOrCreateForm(db, formId);
+
   if (!form) {
-    // For MVP, auto-create form on first submission if not exists (dev friendly)
-    // In production, forms would be created via admin API
-    const apiKey = generateId();
-    await db.prepare(
-      'INSERT INTO forms (id, api_key, plan, monthly_limit) VALUES (?, ?, ?, ?)'
-    ).bind(formId, apiKey, 'free', 100).run();
+    return errorResponse(c, 'NOT_FOUND', 'Form not found', 404);
   }
 
-  const formConfig = form || await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
-  if (!formConfig) {
-    return c.json({ error: 'Form not found' }, 404);
-  }
-
-  // Parse JSON body
-  let body: any;
+  // Parse JSON body (boundary validation)
+  let body: unknown;
   try {
     body = await c.req.json();
-  } catch (e) {
-    return c.json({ error: 'Invalid JSON' }, 400);
+  } catch {
+    return errorResponse(c, 'BAD_REQUEST', 'Request body must be valid JSON', 400);
   }
 
-  // Check usage limits
-  const monthKey = getMonthKey();
-  const allowed = await checkAndIncrementUsage(db, formId, formConfig.monthly_limit, monthKey);
-  
-  if (!allowed) {
-    return c.json({ error: 'Monthly submission limit reached' }, 429);
+  if (!isPlainObject(body)) {
+    return errorResponse(c, 'VALIDATION_ERROR', 'Submission body must be a JSON object', 422, {
+      expected: 'object',
+      received: Array.isArray(body) ? 'array' : body === null ? 'null' : typeof body,
+    });
   }
 
-  // Store submission
+  // Store submission first so usage is only counted for successfully stored submissions
   const submissionId = generateId();
   const { ip, userAgent } = getClientInfo(c.req.raw);
-  
-  await db.prepare(
-    'INSERT INTO submissions (id, form_id, data, ip, user_agent) VALUES (?, ?, ?, ?, ?)'
-  ).bind(submissionId, formId, JSON.stringify(body), ip, userAgent).run();
+  const createdAt = Math.floor(Date.now() / 1000);
 
-  // Optionally send email notification
-  if ((formConfig.email_to && formConfig.resend_api_key) || (formConfig.email_to && formConfig.sendgrid_api_key)) {
+  try {
+    await db
+      .prepare('INSERT INTO submissions (id, form_id, data, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(submissionId, formId, JSON.stringify(body), ip, userAgent, createdAt)
+      .run();
+  } catch (e) {
+    console.error('Failed to store submission:', e);
+    return errorResponse(c, 'INTERNAL_ERROR', 'Failed to store submission', 500);
+  }
+
+  // Check usage limits (after successful insert)
+  const monthKey = getMonthKey();
+  let allowed = false;
+  try {
+    allowed = await checkAndIncrementUsage(db, formId, form.monthly_limit, monthKey);
+  } catch (e) {
+    console.error('Usage check failed:', e);
+    // Best-effort rollback to avoid uncounted stored submissions.
+    await db.prepare('DELETE FROM submissions WHERE id = ?').bind(submissionId).run().catch(() => {});
+    return errorResponse(c, 'INTERNAL_ERROR', 'Failed to record usage', 500);
+  }
+
+  if (!allowed) {
+    // Remove the submission we just stored since we're over the limit
+    await db.prepare('DELETE FROM submissions WHERE id = ?').bind(submissionId).run().catch(() => {});
+    return errorResponse(c, 'TOO_MANY_REQUESTS', 'Monthly submission limit reached', 429, {
+      limit: form.monthly_limit,
+      month: monthKey,
+    });
+  }
+
+  // Optionally send email notification (worker-level or form-level secrets)
+  const hasEmailConfig = !!(form.email_to && (form.resend_api_key || form.sendgrid_api_key || c.env.RESEND_API_KEY || c.env.SENDGRID_API_KEY));
+  if (hasEmailConfig) {
     try {
-      await sendEmailNotification(formConfig, body);
+      await sendEmailNotification(form, body, c.env);
     } catch (e) {
       // Don't fail the request if notification fails
       console.error('Email notification failed:', e);
@@ -74,81 +182,149 @@ app.post('/form/:form_id', async (c) => {
   }
 
   // Optionally fire webhook
-  if (formConfig.webhook_url) {
+  if (form.webhook_url) {
     try {
-      await sendWebhook(formConfig.webhook_url, {
+      await sendWebhook(form.webhook_url, {
         form_id: formId,
         submission_id: submissionId,
         data: body,
-        created_at: Math.floor(Date.now() / 1000)
+        created_at: createdAt,
       });
     } catch (e) {
       console.error('Webhook failed:', e);
     }
   }
 
-  return c.json({
-    success: true,
-    id: submissionId,
-    message: 'Submission received'
-  }, 201);
+  return c.json(
+    {
+      success: true,
+      submission: {
+        id: submissionId,
+        form_id: formId,
+        created_at: createdAt,
+      },
+      // Backward-compatible top-level fields
+      id: submissionId,
+      message: 'Submission received',
+    },
+    201
+  );
+}
+
+// Preferred endpoint (resource-oriented)
+app.post('/forms/:formId/submissions', async (c) => {
+  return handleCreateSubmission(c, c.req.param('formId'));
+});
+
+// Legacy endpoint (backward compatible)
+app.post('/form/:form_id', async (c) => {
+  return handleCreateSubmission(c, c.req.param('form_id'));
 });
 
 // Auth middleware for reads
-const requireAuth = async (c: any, next: any) => {
+const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    return errorResponse(c, 'UNAUTHORIZED', 'Missing or invalid Authorization header', 401);
   }
-  
-  const apiKey = authHeader.substring(7);
-  const formId = c.req.param('form_id');
+
+  const apiKey = authHeader.substring(7).trim();
+  if (!apiKey) {
+    return errorResponse(c, 'UNAUTHORIZED', 'Missing API key', 401);
+  }
+
+  const formId = c.req.param('formId') ?? c.req.param('form_id');
+  if (!formId) {
+    return errorResponse(c, 'BAD_REQUEST', 'Missing form id', 400);
+  }
+
   const db = c.env.DB;
-  
-  const form = await db.prepare('SELECT api_key FROM forms WHERE id = ?').bind(formId).first<Form>();
-  
+  const form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+
   if (!form || form.api_key !== apiKey) {
-    return c.json({ error: 'Unauthorized' }, 401);
+    // Avoid leaking whether the form exists.
+    return errorResponse(c, 'UNAUTHORIZED', 'Invalid credentials', 401);
   }
-  
+
+  c.set('form', form);
   await next();
 };
 
-// GET /form/:form_id/submissions - list submissions (auth required)
-app.get('/form/:form_id/submissions', requireAuth, async (c) => {
-  const formId = c.req.param('form_id');
-  const db = c.env.DB;
-  
-  const { results } = await db.prepare(
-    'SELECT id, form_id, data, ip, user_agent, created_at FROM submissions WHERE form_id = ? ORDER BY created_at DESC LIMIT 100'
-  ).bind(formId).all<SubmissionRow>();
-  
-  const submissions = results.map(s => ({
-    ...s,
-    data: JSON.parse(s.data)
-  }));
-  
-  return c.json({ submissions });
+async function handleListSubmissions(c: any, formId: string) {
+  const db = c.env.DB as D1Database;
+  const url = new URL(c.req.url);
+  const { page, pageSize, offset } = parsePagination(url);
+
+  const totalRow = await db
+    .prepare('SELECT COUNT(*) as count FROM submissions WHERE form_id = ?')
+    .bind(formId)
+    .first<{ count: number }>();
+  const totalItems = Number(totalRow?.count ?? 0);
+  const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+
+  const { results } = await db
+    .prepare(
+      'SELECT id, form_id, data, ip, user_agent, created_at FROM submissions WHERE form_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?'
+    )
+    .bind(formId, pageSize, offset)
+    .all<SubmissionRow>();
+
+  const submissions = (results ?? []).map(toSubmission);
+
+  return c.json({
+    submissions,
+    pagination: {
+      page,
+      pageSize,
+      totalItems,
+      totalPages,
+    },
+  });
+}
+
+async function handleGetSubmission(c: any, formId: string, submissionId: string) {
+  const db = c.env.DB as D1Database;
+
+  const submissionRow = await db
+    .prepare('SELECT id, form_id, data, ip, user_agent, created_at FROM submissions WHERE form_id = ? AND id = ?')
+    .bind(formId, submissionId)
+    .first<SubmissionRow>();
+
+  if (!submissionRow) {
+    return errorResponse(c, 'NOT_FOUND', 'Submission not found', 404);
+  }
+
+  const submission = toSubmission(submissionRow);
+  // Include both wrapped and top-level fields for backward compatibility.
+  return c.json({ submission, ...submission });
+}
+
+// Preferred endpoints
+app.get('/forms/:formId/submissions', requireAuth, async (c) => {
+  return handleListSubmissions(c, c.req.param('formId'));
 });
 
-// GET /form/:form_id/submissions/:id - single submission
+app.get('/forms/:formId/submissions/:submissionId', requireAuth, async (c) => {
+  return handleGetSubmission(c, c.req.param('formId'), c.req.param('submissionId'));
+});
+
+// Legacy endpoints (backward compatible)
+app.get('/form/:form_id/submissions', requireAuth, async (c) => {
+  return handleListSubmissions(c, c.req.param('form_id'));
+});
+
 app.get('/form/:form_id/submissions/:id', requireAuth, async (c) => {
-  const formId = c.req.param('form_id');
-  const submissionId = c.req.param('id');
-  const db = c.env.DB;
-  
-  const submission = await db.prepare(
-    'SELECT * FROM submissions WHERE form_id = ? AND id = ?'
-  ).bind(formId, submissionId).first<SubmissionRow>();
-  
-  if (!submission) {
-    return c.json({ error: 'Submission not found' }, 404);
-  }
-  
-  return c.json({
-    ...submission,
-    data: JSON.parse(submission.data)
-  });
+  return handleGetSubmission(c, c.req.param('form_id'), c.req.param('id'));
+});
+
+// Consistent 404 for unknown routes
+app.notFound((c) => {
+  return errorResponse(c, 'NOT_FOUND', 'Route not found', 404);
+});
+
+app.onError((err, c) => {
+  console.error('Unhandled error:', err);
+  return errorResponse(c, 'INTERNAL_ERROR', 'Internal server error', 500);
 });
 
 export default app;
