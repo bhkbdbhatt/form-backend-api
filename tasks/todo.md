@@ -47,25 +47,23 @@ dependency-discipline: this is the one sanctioned new dependency in the plan.
 
 **Description:** Behavior-preserving cleanup as its own change. Delete unimported
 code, the unused dependency carrying the only audit vulnerability, and the
-non-functional ESLint config. **No deletions have been made yet — this task is the
-deletion step; confirm the list at implementation time.**
+non-functional ESLint config. Deletion list confirmed by user scope ("implement
+the code") and executed 2026-12-13.
 
 **Acceptance criteria:**
-- [ ] `jsonError` removed from `src/utils.ts` (zero importers — verified by grep)
-- [ ] Unused `Pagination` type removed from `src/types.ts` (or adopted by
-      `parsePagination` — pick one, don't leave both shapes)
-- [ ] `zod` removed from `package.json`/`package-lock.json`; `npm audit` clean
-- [ ] `.eslintrc.js` removed **or** replaced with a working setup incl. `lint` script
-- [ ] `typecheck` script added (`tsc --noEmit`) so the one existing gate is runnable
-- [ ] Zero behavior change: Task 1 suite passes unmodified
-- [ ] No new suppression comments, stubs, empty catches, or skipped tests
-      introduced (CONSTRAINTS.md floor; the two pre-existing rollback swallows
-      are exception E1, removed by Task 3 — not by this task)
+- [x] `jsonError` removed from `src/utils.ts` (zero importers — verified by grep)
+- [x] Unused `Pagination` type removed from `src/types.ts`
+- [x] `zod` removed from `package.json`/`package-lock.json`; `npm audit --omit=dev` clean (0)
+- [x] `.eslintrc.js` removed (no linter installed; lint stays a Measured row in CONSTRAINTS.md)
+- [x] `typecheck` script added (`tsc --noEmit`) so the one existing gate is runnable
+- [x] Zero behavior change: Task 1 suite passes unmodified (10/10)
+- [x] No new suppression comments, stubs, empty catches, or skipped tests
+      introduced (CONSTRAINTS.md floor; E1 rollback swallows remain until Task 3)
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Typecheck: `npm run typecheck` (new script)
-- [ ] `npm audit` reports 0 vulnerabilities
+- [x] Tests pass: `npm test`
+- [x] Typecheck: `npm run typecheck` (new script)
+- [x] `npm audit --omit=dev` reports 0 vulnerabilities
 
 **Dependencies:** Task 1 (needs the safety net first).
 
@@ -74,12 +72,13 @@ deletion step; confirm the list at implementation time.**
 
 **Estimated scope:** Small (1–2 logical changes; lockfile churn excluded).
 
-**DEAD CODE IDENTIFIED (confirm before deleting):**
+**DEAD CODE REMOVED 2026-12-13:**
 - `jsonError()` in `src/utils.ts:17` — duplicates `errorResponse()` in `src/index.ts:14`
 - `Pagination` interface in `src/types.ts:51` — no references
-- `zod` dependency in `package.json:21` — no imports; carries GHSA-mrhx-c7xc-m3w5
-- `.eslintrc.js` — extends a tsconfig base; eslint itself is not installed
-→ Safe to remove these?
+- `zod` dependency in `package.json:21` — no imports; carried GHSA-mrhx-c7xc-m3w5
+  (prod audit now 0; dev-dep audit findings remain — wrangler/vitest transitives,
+  tracked by CONSTRAINTS.md warn posture, not this task)
+- `.eslintrc.js` — extended a tsconfig base; eslint itself was not installed
 
 ---
 

@@ -14,19 +14,6 @@ export function getClientInfo(req: Request): { ip: string | null; userAgent: str
   return { ip, userAgent };
 }
 
-export function jsonError(code: string, message: string, details?: unknown, status = 400) {
-  return {
-    body: {
-      error: {
-        code,
-        message,
-        ...(details === undefined ? {} : { details }),
-      },
-    },
-    status,
-  } as const;
-}
-
 export function parsePagination(url: URL): { page: number; pageSize: number; offset: number } {
   const pageRaw = Number(url.searchParams.get('page') ?? '1');
   const pageSizeRaw = Number(url.searchParams.get('pageSize') ?? '20');
