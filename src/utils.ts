@@ -23,6 +23,16 @@ export function parsePagination(url: URL): { page: number; pageSize: number; off
   return { page, pageSize, offset };
 }
 
+export function isValidFormId(formId: string): boolean {
+  // Length-only by design (no charset restriction, so no existing production
+  // ID shape can be orphaned): 1-128 chars, no whitespace/control, no /\.
+  return (
+    formId.length >= 1 &&
+    formId.length <= 128 &&
+    !/[\s\x00-\x1f\x7f\\/]/.test(formId)
+  );
+}
+
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -1,7 +1,7 @@
 ﻿import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
-import { getMonthKey, generateId, getClientInfo, isPlainObject, parsePagination } from './utils';
+import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination } from './utils';
 import { tryIncrementUsage, decrementUsage, sendEmailNotification, sendWebhook } from './services';
 
 type AppEnv = { Bindings: Env; Variables: { form: Form } };
@@ -101,9 +101,11 @@ async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | n
 
   // MVP convenience: auto-create form on first submission.
   // In production, forms should be provisioned via an admin flow.
+  // INSERT OR IGNORE makes concurrent first submissions race-safe: the loser
+  // ignores the conflict and re-selects the winner's row below.
   const apiKey = generateId();
   await db
-    .prepare('INSERT INTO forms (id, api_key, plan, monthly_limit) VALUES (?, ?, ?, ?)')
+    .prepare('INSERT OR IGNORE INTO forms (id, api_key, plan, monthly_limit) VALUES (?, ?, ?, ?)')
     .bind(formId, apiKey, 'free', 100)
     .run();
 
@@ -113,10 +115,14 @@ async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | n
 
 async function handleCreateSubmission(c: any, formId: string) {
   const db = c.env.DB as D1Database;
-  const form = await getOrCreateForm(db, formId);
 
-  if (!form) {
-    return errorResponse(c, 'NOT_FOUND', 'Form not found', 404);
+  // Validate everything before any write: an invalid formId or body must
+  // never provision a form row.
+  if (!isValidFormId(formId)) {
+    return errorResponse(c, 'BAD_REQUEST', 'Invalid form id', 400, {
+      expected: '1-128 chars, no whitespace/control chars, no / or \\',
+      receivedLength: formId.length,
+    });
   }
 
   // Parse JSON body (boundary validation)
@@ -132,6 +138,12 @@ async function handleCreateSubmission(c: any, formId: string) {
       expected: 'object',
       received: Array.isArray(body) ? 'array' : body === null ? 'null' : typeof body,
     });
+  }
+
+  const form = await getOrCreateForm(db, formId);
+
+  if (!form) {
+    return errorResponse(c, 'NOT_FOUND', 'Form not found', 404);
   }
 
   const submissionId = generateId();

@@ -207,3 +207,36 @@ describe('task 3: atomic quota', () => {
     expect(db.usageCount('test-form', getMonthKey())).toBe(0);
   });
 });
+
+describe('task 4: validate before provisioning', () => {
+  it('creates no form row for malformed JSON or non-object bodies', async () => {
+    const { db, env } = setup();
+    const badJson = await post(env, 'ghost-form', '{oops');
+    expect(badJson.status).toBe(400);
+    const arrayBody = await post(env, 'ghost-form', [1, 2]);
+    expect(arrayBody.status).toBe(422);
+    expect(db.forms.has('ghost-form')).toBe(false);
+    expect(db.submissions.size).toBe(0);
+  });
+
+  it('rejects invalid formIds with 400 and creates nothing', async () => {
+    const { db, env } = setup();
+    const longId = 'a'.repeat(129);
+    expect((await post(env, longId, { x: 1 })).status).toBe(400);
+    expect((await post(env, 'bad%20id', { x: 1 })).status).toBe(400);
+    expect(db.forms.has(longId)).toBe(false);
+    expect(db.forms.has('bad id')).toBe(false);
+    expect(db.submissions.size).toBe(0);
+  });
+
+  it('races safely on concurrent first submissions for a new form', async () => {
+    const { db, env } = setup();
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => post(env, 'race-form', { n: i })),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array(8).fill(201));
+    expect([...db.forms.keys()].filter((id) => id === 'race-form')).toHaveLength(1);
+    expect([...db.submissions.values()].filter((s) => s.form_id === 'race-form')).toHaveLength(8);
+    expect(db.usageCount('race-form', getMonthKey())).toBe(8);
+  });
+});

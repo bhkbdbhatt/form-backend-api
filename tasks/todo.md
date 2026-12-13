@@ -180,16 +180,17 @@ write, and make first-time form creation race-safe (`INSERT OR IGNORE` + SELECT,
 catch-and-reselect). Includes `formId` format validation per Q2.
 
 **Acceptance criteria:**
-- [ ] Invalid JSON / non-object body → 400/422 and **zero** new rows in `forms` and
+- [x] Invalid JSON / non-object body → 400/422 and **zero** new rows in `forms` and
       `submissions` (asserted in test)
-- [ ] Concurrent first submissions for one new `formId` → all succeed, exactly one
+- [x] Concurrent first submissions for one new `formId` → all succeed, exactly one
       `forms` row, no 500s
-- [ ] `formId` outside agreed shape/length (Q2) → 400 with consistent error shape;
-      existing-shape IDs unaffected
+- [x] `formId` outside agreed shape/length (Q2 resolved length-only: 1–128, no
+      whitespace/control/`/\`) → 400 with consistent error shape; existing-shape
+      IDs unaffected (no charset restriction)
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Typecheck: `npm run typecheck`
+- [x] Tests pass: `npm test` — 17/17
+- [x] Typecheck: `npm run typecheck`
 
 **Dependencies:** Task 1; Q2 answered. Sequential after Task 3.
 
