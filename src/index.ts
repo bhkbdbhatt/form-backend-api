@@ -1,15 +1,33 @@
 ﻿import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
-import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS } from './utils';
+import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS, hashApiKey, verifyApiKey, isHashedApiKey } from './utils';
 import { tryIncrementUsage, decrementUsage, sendEmailNotification, sendWebhook } from './services';
 
 type AppEnv = { Bindings: Env; Variables: { form: Form } };
 
 const app = new Hono<AppEnv>();
 
-// Enable CORS for frontend submissions
-app.use('/*', cors());
+// CORS: public POST submissions are any-origin by design (static sites embed
+// them). Authenticated reads are restricted to ALLOWED_ORIGINS (comma-separated
+// env var), including GET preflights.
+app.use(
+  '/*',
+  cors({
+    origin: (origin, c) => {
+      const requestedMethod = c.req.header('Access-Control-Request-Method');
+      const isRead = c.req.method === 'GET' || requestedMethod === 'GET';
+      if (!isRead) return '*';
+      const allowed = (c.env.ALLOWED_ORIGINS ?? '')
+        .split(',')
+        .map((s: string) => s.trim())
+        .filter(Boolean);
+      return allowed.includes(origin) ? origin : '';
+    },
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization'],
+  }),
+);
 
 function errorResponse(c: any, code: string, message: string, status: number, details?: unknown) {
   const payload: ApiErrorBody = {
@@ -106,7 +124,7 @@ async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | n
   const apiKey = generateId();
   await db
     .prepare('INSERT OR IGNORE INTO forms (id, api_key, plan, monthly_limit) VALUES (?, ?, ?, ?)')
-    .bind(formId, apiKey, 'free', 100)
+    .bind(formId, await hashApiKey(apiKey), 'free', 100)
     .run();
 
   form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
@@ -270,9 +288,21 @@ const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const db = c.env.DB;
   const form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
 
-  if (!form || form.api_key !== apiKey) {
+  const valid = form ? await verifyApiKey(apiKey, form.api_key) : false;
+  if (!form || !valid) {
     // Avoid leaking whether the form exists.
     return errorResponse(c, 'UNAUTHORIZED', 'Invalid credentials', 401);
+  }
+
+  // Lazy migration: a legacy plaintext key that just verified is re-stored
+  // hashed. Failure is logged but never locks the caller out.
+  if (!isHashedApiKey(form.api_key)) {
+    form.api_key = await hashApiKey(apiKey);
+    await db
+      .prepare('UPDATE forms SET api_key = ? WHERE id = ?')
+      .bind(form.api_key, form.id)
+      .run()
+      .catch((err) => console.error('Failed to migrate api_key to hash:', err));
   }
 
   c.set('form', form);

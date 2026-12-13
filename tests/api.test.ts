@@ -282,3 +282,67 @@ describe('task 5: payload limits', () => {
     expect(db.submissions.size).toBe(1);
   });
 });
+
+describe('task 6: hashed keys + scoped CORS', () => {
+  it('stores only a hash for auto-created forms', async () => {
+    const { db, env } = setup();
+    expect((await post(env, 'hash-form', { x: 1 })).status).toBe(201);
+    expect(db.forms.get('hash-form')?.api_key).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it('migrates legacy plaintext keys on first successful auth and still rejects wrong keys identically', async () => {
+    const { db, env } = setup();
+    expect(db.forms.get('test-form')?.api_key).toBe('secret-key');
+
+    const first = await app.request(
+      '/forms/test-form/submissions',
+      { headers: authHeaders },
+      env as never,
+    );
+    expect(first.status).toBe(200);
+    const migrated = db.forms.get('test-form')?.api_key ?? '';
+    expect(migrated).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(migrated).not.toContain('secret-key');
+
+    const second = await app.request(
+      '/forms/test-form/submissions',
+      { headers: authHeaders },
+      env as never,
+    );
+    expect(second.status).toBe(200);
+
+    const wrong = await app.request(
+      '/forms/test-form/submissions',
+      { headers: { Authorization: 'Bearer wrong-key' } },
+      env as never,
+    );
+    expect(wrong.status).toBe(401);
+    expect((await wrong.json()).error.message).toBe('Invalid credentials');
+  });
+
+  it('keeps POST any-origin but scopes GET CORS to ALLOWED_ORIGINS', async () => {
+    const { env } = setup();
+    const postRes = await app.request('/forms/test-form/submissions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' },
+      body: JSON.stringify({ x: 1 }),
+    }, env as never);
+    expect(postRes.headers.get('access-control-allow-origin')).toBe('*');
+
+    const getDenied = await app.request('/forms/test-form/submissions', {
+      headers: { ...authHeaders, Origin: 'https://evil.example' },
+    }, env as never);
+    expect(getDenied.headers.get('access-control-allow-origin')).not.toBe('*');
+
+    const allowEnv = { ...env, ALLOWED_ORIGINS: 'https://app.example.com' };
+    const getAllowed = await app.request('/forms/test-form/submissions', {
+      headers: { ...authHeaders, Origin: 'https://app.example.com' },
+    }, allowEnv as never);
+    expect(getAllowed.headers.get('access-control-allow-origin')).toBe('https://app.example.com');
+
+    const getDenied2 = await app.request('/forms/test-form/submissions', {
+      headers: { ...authHeaders, Origin: 'https://evil.example' },
+    }, allowEnv as never);
+    expect(getDenied2.headers.get('access-control-allow-origin')).not.toBe('*');
+  });
+});

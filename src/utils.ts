@@ -13,6 +13,35 @@ export function generateId(): string {
   return crypto.randomUUID();
 }
 
+const HASH_PREFIX = 'sha256:';
+
+export async function hashApiKey(apiKey: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(apiKey));
+  const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${HASH_PREFIX}${hex}`;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+export async function verifyApiKey(presentedKey: string, storedKey: string): Promise<boolean> {
+  if (storedKey.startsWith(HASH_PREFIX)) {
+    return timingSafeEqual(await hashApiKey(presentedKey), storedKey);
+  }
+  // Legacy plaintext rows (pre-Task 6): compare directly; caller migrates.
+  return timingSafeEqual(presentedKey, storedKey);
+}
+
+export function isHashedApiKey(storedKey: string): boolean {
+  return storedKey.startsWith(HASH_PREFIX);
+}
+
 export function getClientInfo(req: Request): { ip: string | null; userAgent: string | null } {
   const ip = req.headers.get('CF-Connecting-IP') || req.headers.get('X-Forwarded-For') || null;
   const userAgent = req.headers.get('User-Agent') || null;

@@ -4,7 +4,10 @@
   "compatibility_date": "2024-10-01",
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "ENVIRONMENT": "development"
+    "ENVIRONMENT": "development",
+    // Comma-separated origins allowed on authenticated GETs (Task 6).
+    // Leave empty to deny cross-origin reads; POST submissions stay any-origin.
+    "ALLOWED_ORIGINS": ""
   },
   "d1_databases": [
     {

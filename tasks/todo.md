@@ -243,18 +243,19 @@ rollout, or scripted backfill). Public POST CORS and authenticated-GET CORS are
 configured separately (Q5).
 
 **Acceptance criteria:**
-- [ ] New forms store only a hash of `api_key`; auth compares digests
-      (`crypto.subtle` timing-safe equality)
-- [ ] Migration/backfill for existing rows documented and exercised in test
-      (old key still works exactly once via the agreed path, then only hash remains)
-- [ ] Authenticated GET routes no longer emit `Access-Control-Allow-Origin: *`;
-      allowed origins come from env config
-- [ ] Wrong-key and missing-form still return the identical 401 (no enumeration)
+- [x] New forms store only a hash of `api_key` (`sha256:` + SHA-256 hex via
+      `crypto.subtle`); auth compares digests with a timing-safe equality
+- [x] Migration/backfill for existing rows documented and exercised in test
+      (lazy migration: legacy plaintext key verifies once, is re-stored hashed,
+      then only the hash remains; failure to migrate is logged, never locks out)
+- [x] Authenticated GET routes no longer emit `Access-Control-Allow-Origin: *`;
+      allowed origins come from `ALLOWED_ORIGINS` env config (POST stays `*`)
+- [x] Wrong-key and missing-form still return the identical 401 (no enumeration)
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Manual check: `curl` with old key (pre-migration fixture) and new key both
-      handled per the migration test expectations
+- [x] Tests pass: `npm test` — 23/23
+- [x] Manual check: equivalent `app.request` migration/CORS tests (old plaintext
+      fixture migrates; new hashed keys authenticate; wrong key 401)
 
 **Dependencies:** Task 4; Q3 + Q5 answered. Split into 6a (hashing/migration) and
 6b (CORS) at implementation time if it exceeds ~5 files.

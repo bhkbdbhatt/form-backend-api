@@ -5,6 +5,8 @@
   SENDGRID_API_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_TO?: string;
+  /** Comma-separated origins allowed to make authenticated GET requests. */
+  ALLOWED_ORIGINS?: string;
 }
 
 export type Plan = 'free' | 'paid';
