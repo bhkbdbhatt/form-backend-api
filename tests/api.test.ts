@@ -1,0 +1,164 @@
+import { describe, expect, it } from 'vitest';
+import app from '../src/index';
+import { FakeD1 } from './fake-d1';
+
+function setup(formOverrides: Parameters<FakeD1['seedForm']>[0] = {}) {
+  const db = new FakeD1();
+  db.seedForm(formOverrides);
+  const env = { DB: db.asD1(), ENVIRONMENT: 'test' };
+  return { db, env };
+}
+
+const post = (env: unknown, formId: string, body: unknown) =>
+  app.request(`/forms/${formId}/submissions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  }, env as never);
+
+const authHeaders = { Authorization: 'Bearer secret-key' };
+
+describe('characterization: public submit', () => {
+  it('accepts a valid object, stores it, and returns 201 with documented shape', async () => {
+    const { db, env } = setup();
+    const res = await post(env, 'test-form', { email: 'a@example.com', message: 'Hi' });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.submission).toMatchObject({ form_id: 'test-form' });
+    expect(body.id).toBe(body.submission.id);
+    expect(body.message).toBe('Submission received');
+    expect(db.submissions.size).toBe(1);
+    const stored = [...db.submissions.values()][0];
+    expect(JSON.parse(stored.data)).toEqual({ email: 'a@example.com', message: 'Hi' });
+  });
+
+  it('rejects array and scalar bodies with 422 VALIDATION_ERROR', async () => {
+    const { db, env } = setup();
+    for (const payload of [[1, 2], '"hello"', 42, null]) {
+      const res = await post(env, 'test-form', payload);
+      expect(res.status).toBe(422);
+      const body = await res.json();
+      expect(body.error.code).toBe('VALIDATION_ERROR');
+    }
+    expect(db.submissions.size).toBe(0);
+  });
+
+  it('rejects malformed JSON with 400 BAD_REQUEST', async () => {
+    const { env } = setup();
+    const res = await post(env, 'test-form', '{oops');
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('BAD_REQUEST');
+  });
+
+  it('auto-creates an unknown form on first valid submission', async () => {
+    const { db, env } = setup();
+    const res = await post(env, 'brand-new', { x: 1 });
+    expect(res.status).toBe(201);
+    expect(db.forms.has('brand-new')).toBe(true);
+    expect(db.forms.get('brand-new')?.monthly_limit).toBe(100);
+  });
+
+  it('returns 429 once the monthly limit is reached (sequential)', async () => {
+    const { db, env } = setup({ monthly_limit: 2 });
+    expect((await post(env, 'test-form', { n: 1 })).status).toBe(201);
+    expect((await post(env, 'test-form', { n: 2 })).status).toBe(201);
+    const res = await post(env, 'test-form', { n: 3 });
+    expect(res.status).toBe(429);
+    expect((await res.json()).error.code).toBe('TOO_MANY_REQUESTS');
+    expect(db.submissions.size).toBe(2);
+  });
+});
+
+describe('characterization: authenticated reads', () => {
+  it('rejects missing and wrong credentials with identical 401', async () => {
+    const { env } = setup();
+    const noAuth = await app.request('/forms/test-form/submissions', {}, env as never);
+    const wrong = await app.request(
+      '/forms/test-form/submissions',
+      { headers: { Authorization: 'Bearer nope' } },
+      env as never,
+    );
+    expect(noAuth.status).toBe(401);
+    expect(wrong.status).toBe(401);
+    expect((await noAuth.json()).error).toMatchObject({
+      code: 'UNAUTHORIZED',
+      message: 'Missing or invalid Authorization header',
+    });
+    const wrongBody = await wrong.json();
+    expect(wrongBody.error).toMatchObject({ code: 'UNAUTHORIZED', message: 'Invalid credentials' });
+    // Unknown form + any key is indistinguishable from wrong key (no enumeration).
+    const unknownForm = await app.request(
+      '/forms/does-not-exist/submissions',
+      { headers: { Authorization: 'Bearer whatever' } },
+      env as never,
+    );
+    expect(unknownForm.status).toBe(401);
+    expect(await unknownForm.json()).toEqual(wrongBody);
+  });
+
+  it('lists submissions newest-first with pagination metadata', async () => {
+    const { db, env } = setup();
+    for (let i = 0; i < 25; i++) db.seedSubmission({ id: `s${i}`, created_at: 1000 + i });
+
+    const res = await app.request(
+      '/forms/test-form/submissions?page=2&pageSize=10',
+      { headers: authHeaders },
+      env as never,
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.submissions).toHaveLength(10);
+    expect(body.submissions[0].id).toBe('s14');
+    expect(body.pagination).toEqual({ page: 2, pageSize: 10, totalItems: 25, totalPages: 3 });
+  });
+
+  it('caps pageSize at 100', async () => {
+    const { env } = setup();
+    const res = await app.request(
+      '/forms/test-form/submissions?pageSize=500',
+      { headers: authHeaders },
+      env as never,
+    );
+    expect((await res.json()).pagination.pageSize).toBe(100);
+  });
+
+  it('gets a single submission (wrapped + flat fields) and 404s unknown ids', async () => {
+    const { db, env } = setup();
+    db.seedSubmission({ id: 'only', data: JSON.stringify({ hello: 'world' }) });
+
+    const ok = await app.request('/forms/test-form/submissions/only', { headers: authHeaders }, env as never);
+    expect(ok.status).toBe(200);
+    const body = await ok.json();
+    expect(body.submission).toMatchObject({ id: 'only', data: { hello: 'world' } });
+    expect(body.id).toBe('only');
+
+    const missing = await app.request(
+      '/forms/test-form/submissions/nope',
+      { headers: authHeaders },
+      env as never,
+    );
+    expect(missing.status).toBe(404);
+    expect((await missing.json()).error.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('characterization: legacy routes', () => {
+  it('supports POST /form/:form_id and the legacy GETs', async () => {
+    const { env } = setup();
+    const created = await app.request('/form/test-form', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ legacy: true }),
+    }, env as never);
+    expect(created.status).toBe(201);
+    const { id } = await created.json();
+
+    const list = await app.request('/form/test-form/submissions', { headers: authHeaders }, env as never);
+    expect(list.status).toBe(200);
+    expect((await list.json()).submissions).toHaveLength(1);
+
+    const one = await app.request(`/form/test-form/submissions/${id}`, { headers: authHeaders }, env as never);
+    expect(one.status).toBe(200);
+  });
+});

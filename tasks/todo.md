@@ -16,20 +16,22 @@ auth'd list/get, pagination, quota 429, legacy aliases, error shape). No product
 behavior changes in this task.
 
 **Acceptance criteria:**
-- [ ] `npm test` runs the suite green from a clean checkout (`npm install` first)
-- [ ] Tests cover: valid POST → 201 + stored row; non-object/array/invalid-JSON body →
+- [x] `npm test` runs the suite green from a clean checkout (`npm install` first)
+- [x] Tests cover: valid POST → 201 + stored row; non-object/array/invalid-JSON body →
   422/400; missing/wrong `Authorization` → 401; unknown submission → 404; list
   pagination (`page`/`pageSize` cap 100); quota exceeded → 429; both legacy route sets
-- [ ] A mutation sanity check is recorded: inverting the quota condition in
-  `src/services.ts:35` makes at least one test fail (proves tests bite)
+- [x] A mutation sanity check is recorded: inverting the quota condition in
+  `src/services.ts:35` makes at least one test fail (proves tests bite) — verified
+  2026-12-13: inverted to `>=`, suite went 1 failed / 9 passed, file restored
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Build/typecheck: `npx tsc --noEmit`
-- [ ] Manual check: none needed (harness only)
+- [x] Tests pass: `npm test` (10/10)
+- [x] Build/typecheck: `npx tsc --noEmit`
+- [x] Manual check: none needed (harness only)
 
-**Dependencies:** None. **Open question Q1** (Workers pool vs fake-D1 stub) must be
-answered first — see `tasks/plan.md`.
+**Dependencies:** None. **Q1 resolved 2026-12-13:** hand-written fake-D1 stub +
+Vitest (not Workers pool) — fast, models per-statement atomicity, unknown SQL
+throws. Revisit only if SQL grows transactional features the fake cannot model.
 
 **Files likely touched:**
 - `package.json` (+ devDependencies, `test` script)

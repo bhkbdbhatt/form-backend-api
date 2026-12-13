@@ -4,9 +4,11 @@
   "description": "Dead-simple form backend API for static websites",
   "main": "src/index.ts",
   "scripts": {
+    "test": "vitest run",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "",
@@ -14,6 +16,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241022.0",
     "typescript": "^5.6.3",
+    "vitest": "^5.1.2",
     "wrangler": "^3.78.12"
   },
   "dependencies": {
