@@ -1,0 +1,381 @@
+# Tasks: Whole-Codebase Review Remediation
+
+Plan: `tasks/plan.md` · Quality bar: `CONSTRAINTS.md` (floor blocks; numbered
+dimensions warn until 2026-12-27 or Task 11 lands, then block) · Reviewed ref:
+`df96320` (clean tree) · Verification baseline: `npx tsc --noEmit` passes; no
+tests exist yet; `npm audit` = 1 high (unused `zod`); bundle 98.43 KiB / gzip
+24.51 KiB (`wrangler deploy --dry-run`).
+
+---
+
+## Task 1: Test harness + characterization tests
+
+**Description:** Add the missing safety net before any behavior change: a runnable
+test setup plus tests pinning the documented contract in `README.md` (public submit,
+auth'd list/get, pagination, quota 429, legacy aliases, error shape). No production
+behavior changes in this task.
+
+**Acceptance criteria:**
+- [ ] `npm test` runs the suite green from a clean checkout (`npm install` first)
+- [ ] Tests cover: valid POST → 201 + stored row; non-object/array/invalid-JSON body →
+  422/400; missing/wrong `Authorization` → 401; unknown submission → 404; list
+  pagination (`page`/`pageSize` cap 100); quota exceeded → 429; both legacy route sets
+- [ ] A mutation sanity check is recorded: inverting the quota condition in
+  `src/services.ts:35` makes at least one test fail (proves tests bite)
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Build/typecheck: `npx tsc --noEmit`
+- [ ] Manual check: none needed (harness only)
+
+**Dependencies:** None. **Open question Q1** (Workers pool vs fake-D1 stub) must be
+answered first — see `tasks/plan.md`.
+
+**Files likely touched:**
+- `package.json` (+ devDependencies, `test` script)
+- `vitest.config.*` or equivalent harness config (new)
+- `tests/*.test.ts` (new)
+
+**Estimated scope:** Medium (3–5 files). Dependency justification required per
+dependency-discipline: this is the one sanctioned new dependency in the plan.
+
+---
+
+## Task 2: Remove dead code, broken lint config, unused vulnerable `zod`
+
+**Description:** Behavior-preserving cleanup as its own change. Delete unimported
+code, the unused dependency carrying the only audit vulnerability, and the
+non-functional ESLint config. **No deletions have been made yet — this task is the
+deletion step; confirm the list at implementation time.**
+
+**Acceptance criteria:**
+- [ ] `jsonError` removed from `src/utils.ts` (zero importers — verified by grep)
+- [ ] Unused `Pagination` type removed from `src/types.ts` (or adopted by
+      `parsePagination` — pick one, don't leave both shapes)
+- [ ] `zod` removed from `package.json`/`package-lock.json`; `npm audit` clean
+- [ ] `.eslintrc.js` removed **or** replaced with a working setup incl. `lint` script
+- [ ] `typecheck` script added (`tsc --noEmit`) so the one existing gate is runnable
+- [ ] Zero behavior change: Task 1 suite passes unmodified
+- [ ] No new suppression comments, stubs, empty catches, or skipped tests
+      introduced (CONSTRAINTS.md floor; the two pre-existing rollback swallows
+      are exception E1, removed by Task 3 — not by this task)
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Typecheck: `npm run typecheck` (new script)
+- [ ] `npm audit` reports 0 vulnerabilities
+
+**Dependencies:** Task 1 (needs the safety net first).
+
+**Files likely touched:** `src/utils.ts`, `src/types.ts`, `package.json`,
+`package-lock.json`, `.eslintrc.js`
+
+**Estimated scope:** Small (1–2 logical changes; lockfile churn excluded).
+
+**DEAD CODE IDENTIFIED (confirm before deleting):**
+- `jsonError()` in `src/utils.ts:17` — duplicates `errorResponse()` in `src/index.ts:14`
+- `Pagination` interface in `src/types.ts:51` — no references
+- `zod` dependency in `package.json:21` — no imports; carries GHSA-mrhx-c7xc-m3w5
+- `.eslintrc.js` — extends a tsconfig base; eslint itself is not installed
+→ Safe to remove these?
+
+---
+
+## Task 11: Install CONSTRAINTS.md tooling (floor guard, coverage, bundle, architecture)
+
+**Description:** Make the written bar runnable: add the diff-scoped floor-guard
+script, coverage reporting from the Task 1 runner, the Worker bundle-ceiling
+check, and the dependency-cruiser architecture rules from `CONSTRAINTS.md`.
+Scripts mirror `CONSTRAINTS.md`; on drift the file wins. Scanner installs that
+are machine-wide (gitleaks, osv-scanner, Semgrep) run in CI only — declared in
+the CONSTRAINTS.md "Runs at" column, not installed on every laptop.
+
+**Acceptance criteria:**
+- [ ] `check:fast` (tsc + floor guard) runs in <5s and **fails** on a deliberate
+      violation (temporary `@ts-ignore` / empty catch in a scratch change),
+      passes on the clean tree except exception E1's two known sites
+- [ ] `check:task` (fast + tests with coverage) completes ≤90s; changed-line
+      coverage is computable from its lcov + `git diff` with no second test run
+- [ ] `check:bundle` parses `wrangler deploy --dry-run` output and fails above
+      gzip 24.63 KiB; passes at today's measured 24.51 KiB
+- [ ] `check:arch` (`depcruise src`) encodes the CONSTRAINTS.md import rules and
+      passes on today's 4-file graph
+- [ ] Each scanner command fails on a planted violation and passes a clean
+      control before being called enforced (incl. below-threshold severity case
+      for the dependency audit)
+- [ ] `AGENTS.md` pointer exists (done 2026-12-13); no `CLAUDE.md` created —
+      no such harness config in this repo
+
+**Verification:**
+- [ ] Tests pass: `npm run check:task`
+- [ ] Typecheck: `npm run typecheck`
+- [ ] Manual check: plant-and-revert one violation per checker; record results
+      in the commit description
+
+**Dependencies:** Task 1 (coverage runner), Task 2 (`typecheck` script). Q1
+must be answered first.
+
+**Files likely touched:**
+- `package.json` (check scripts + devDeps: coverage provider, dependency-cruiser)
+- `scripts/floor-guard.mjs`, `scripts/check-bundle.mjs` (new)
+- `.dependency-cruiser.*` config (new), CI workflow under `.github/workflows/`
+  (new; repo has none today)
+
+**Estimated scope:** Medium (3–5 files). Split CI-scanner wiring into a follow-up
+if it grows past that.
+
+---
+
+## Checkpoint: After Tasks 1, 2, 11 (Foundation)
+
+- [ ] Full test suite passes unmodified by Task 2
+- [ ] `npx tsc --noEmit` / `npm run typecheck` clean
+- [ ] `npm audit` clean
+- [ ] Floor guard passes (E1 sites only); bundle within ceiling; `depcruise` clean
+- [ ] Record post-Task-1 project-coverage baseline in CONSTRAINTS.md (ratchet start)
+- [ ] Manual check: `wrangler dev` smoke — POST a submission, GET it back with auth
+- [ ] Review with human before proceeding
+
+---
+
+## Task 3: Make quota counting atomic and limit-honest
+
+**Description:** Fix the Critical quota defects: increment-first (or single atomic
+statement/batch) so a stored submission is always a counted submission, limit `0`
+rejects everything, and the `count < limit`-without-increment fall-through in
+`src/services.ts:35` disappears. Removes the store-then-delete window in
+`src/index.ts:142-171`.
+
+**Acceptance criteria:**
+- [ ] `monthly_limit = 0` → every submission rejected 429, nothing stored
+- [ ] Concurrent burst of N > limit against a fresh form → exactly `limit`
+      submissions stored **and** counted; the rest get 429; `usage.count == limit`
+- [ ] No path stores a submission without counting it (grep: no INSERT before a
+      successful quota increment; rollback = decrement only if the INSERT fails)
+- [ ] Failure to record usage still returns 500 and stores nothing
+
+**Verification:**
+- [ ] Tests pass: `npm test` (incl. new concurrency/limit-0 cases)
+- [ ] Typecheck: `npm run typecheck`
+
+**Dependencies:** Task 1. Sequential with Task 4 (both edit `src/index.ts`).
+
+**Files likely touched:** `src/services.ts`, `src/index.ts`, `tests/`
+
+**Estimated scope:** Small (2–3 files).
+
+---
+
+## Task 4: Validate before provisioning; race-safe form creation
+
+**Description:** Reorder `handleCreateSubmission` so body validation precedes any
+write, and make first-time form creation race-safe (`INSERT OR IGNORE` + SELECT, or
+catch-and-reselect). Includes `formId` format validation per Q2.
+
+**Acceptance criteria:**
+- [ ] Invalid JSON / non-object body → 400/422 and **zero** new rows in `forms` and
+      `submissions` (asserted in test)
+- [ ] Concurrent first submissions for one new `formId` → all succeed, exactly one
+      `forms` row, no 500s
+- [ ] `formId` outside agreed shape/length (Q2) → 400 with consistent error shape;
+      existing-shape IDs unaffected
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Typecheck: `npm run typecheck`
+
+**Dependencies:** Task 1; Q2 answered. Sequential after Task 3.
+
+**Files likely touched:** `src/index.ts`, `src/utils.ts`, `tests/`
+
+**Estimated scope:** Small (2–3 files).
+
+---
+
+## Checkpoint: After Tasks 3–4 (Correctness)
+
+- [ ] Concurrency stress test result recorded (stored count == usage count == limit)
+- [ ] Invalid-payload test proves no form rows are created
+- [ ] Full suite + typecheck green
+- [ ] Review with human before proceeding (esp. Q2/Q3 outcomes)
+
+---
+
+## Task 5: Enforce body-size / field / formId limits
+
+**Description:** Bound the public write surface: reject oversized bodies and absurd
+field counts before storage, using the (currently unused) validation approach of the
+worker's choosing — hand-rolled checks preferred over re-adding `zod` (see Task 2).
+Thresholds from Q4 as named constants.
+
+**Acceptance criteria:**
+- [ ] Body over the agreed byte ceiling → 413 (consistent error shape), nothing stored
+- [ ] Bodies over the agreed top-level key ceiling → 422, nothing stored
+- [ ] Normal documented payloads (README example) still succeed unchanged
+- [ ] Limits are named constants in one place, referenced by tests at the boundary
+      values (ceiling −1 passes, ceiling +1 rejected)
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Typecheck: `npm run typecheck`
+
+**Dependencies:** Task 4 (validation step now runs first).
+
+**Files likely touched:** `src/index.ts`, `src/utils.ts`, `src/types.ts`, `tests/`
+
+**Estimated scope:** Small (2–4 files).
+
+---
+
+## Task 6: Harden read auth (hashed keys) and scope CORS
+
+**Description:** Stop storing/comparing plaintext `api_key`s and stop serving
+credentialed reads to wildcard CORS. Requires the Q3 provisioning decision and a
+migration path for existing plaintext keys (hash-on-provision + dual-accept during
+rollout, or scripted backfill). Public POST CORS and authenticated-GET CORS are
+configured separately (Q5).
+
+**Acceptance criteria:**
+- [ ] New forms store only a hash of `api_key`; auth compares digests
+      (`crypto.subtle` timing-safe equality)
+- [ ] Migration/backfill for existing rows documented and exercised in test
+      (old key still works exactly once via the agreed path, then only hash remains)
+- [ ] Authenticated GET routes no longer emit `Access-Control-Allow-Origin: *`;
+      allowed origins come from env config
+- [ ] Wrong-key and missing-form still return the identical 401 (no enumeration)
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Manual check: `curl` with old key (pre-migration fixture) and new key both
+      handled per the migration test expectations
+
+**Dependencies:** Task 4; Q3 + Q5 answered. Split into 6a (hashing/migration) and
+6b (CORS) at implementation time if it exceeds ~5 files.
+
+**Files likely touched:** `src/index.ts`, `src/types.ts`, `src/utils.ts`,
+`schema.sql` (note only — D1 has no ALTER-by-default in this repo), `tests/`,
+`wrangler.jsonc` (new var)
+
+**Estimated scope:** Medium (3–5 files; re-split if larger).
+
+---
+
+## Task 7: Bound notifications (timeout, SSRF validation, off response path)
+
+**Description:** Make email/webhook best-effort in fact as well as intent: validate
+webhook URLs (https only, no private/link-local/metadata hosts), apply
+`AbortSignal.timeout` to both providers, and dispatch via `executionCtx.waitUntil`
+with `Promise.allSettled` so a slow third party cannot delay the 201.
+
+**Acceptance criteria:**
+- [ ] Webhook URL with non-https scheme or private/reserved host → skipped + logged,
+      submission still 201
+- [ ] Provider that never responds → request completes within the timeout budget;
+      submission still 201 and stored
+- [ ] Email and webhook run concurrently, failures logged, response unchanged
+- [ ] Happy-path notification payloads byte-identical to today
+
+**Verification:**
+- [ ] Tests pass: `npm test` (mocked `fetch` for hang/SSRF cases)
+- [ ] Typecheck: `npm run typecheck`
+
+**Dependencies:** Task 3 (touches the same post-store section of `src/index.ts`).
+
+**Files likely touched:** `src/services.ts`, `src/index.ts`, `tests/`
+
+**Estimated scope:** Small (2–3 files).
+
+---
+
+## Checkpoint: After Tasks 5–7 (Security)
+
+- [ ] Oversized/malformed/SSRF fixtures rejected or skipped as specified
+- [ ] Dead-webhook manual check: POST returns promptly, submission stored
+- [ ] Full suite + typecheck green
+- [ ] Review with human before proceeding
+
+---
+
+## Task 8: Type the handlers (remove `any`), stop hauling secrets via `SELECT *`
+
+**Description:** Behavior-preserving typing pass: give `errorResponse` and the three
+handlers a real `Context<AppEnv>` (one shared alias), drop the `as D1Database`
+casts, select only needed columns per query, and either consume `c.get('form')` in
+list/get handlers or remove the `Variables.form` plumbing — one owner, not both.
+
+**Acceptance criteria:**
+- [ ] Zero `: any` / `as any` in `src/` (grep-verified)
+- [ ] No `SELECT * FROM forms` remains; mail secrets/`api_key` selected only where used
+- [ ] Task 1 suite passes **unmodified** (behavior preserved)
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Typecheck under existing strict tsconfig: `npm run typecheck`
+
+**Dependencies:** Task 7 (land after behavior changes settle).
+
+**Files likely touched:** `src/index.ts`, `src/types.ts`
+
+**Estimated scope:** Small (1–2 files).
+
+---
+
+## Task 9: Split `handleCreateSubmission`; stable pagination ordering
+
+**Description:** Decompose the ~98-line handler into named steps (validate → store
+with quota → notify → respond) with guard clauses, and make list ordering
+deterministic (`ORDER BY created_at DESC, id DESC`) so same-second rows can't shift
+across pages. Optionally batch COUNT + page query.
+
+**Acceptance criteria:**
+- [ ] No function in `src/index.ts` exceeds ~50 lines; each step nameable in one breath
+- [ ] Pagination test with many same-`created_at` rows: pages are disjoint, complete,
+      and stable across repeated calls
+- [ ] Response bodies/statuses byte-identical for all documented cases
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Typecheck: `npm run typecheck`
+
+**Dependencies:** Task 8.
+
+**Files likely touched:** `src/index.ts`, `src/utils.ts`, `tests/`
+
+**Estimated scope:** Small (2–3 files).
+
+---
+
+## Task 10: Config/docs hygiene
+
+**Description:** Small polish sweep: remove or wire up the unused `ENVIRONMENT` var,
+document the empty `database_id` placeholder in `wrangler.jsonc:13`, add the composite
+`(form_id, created_at DESC)` index to `schema.sql` as a documented manual migration,
+and record a deprecation/Sunset note for legacy routes/response fields (per Q3) in
+`README.md` and `/docs`.
+
+**Acceptance criteria:**
+- [ ] `wrangler.jsonc` has no silently-wrong values; README deploy steps match reality
+- [ ] `schema.sql` gains the composite index with the exact `wrangler d1 execute`
+      command documented next to it
+- [ ] Legacy-surface deprecation stance written down (or explicitly deferred with owner)
+- [ ] `/docs` and `README.md` agree on limits, errors, and compat fields
+
+**Verification:**
+- [ ] Tests pass: `npm test`
+- [ ] Manual check: fresh-reader walkthrough of README Quick Start
+
+**Dependencies:** Task 9.
+
+**Files likely touched:** `wrangler.jsonc`, `schema.sql`, `README.md`, `src/index.ts`,
+`src/types.ts`
+
+**Estimated scope:** Small (3–5 files, mostly docs/config).
+
+---
+
+## Checkpoint: Complete
+
+- [ ] All acceptance criteria met across Tasks 1–10
+- [ ] `npm test`, `npm run typecheck`, `npm audit` all clean
+- [ ] `git diff` review: refactors (Tasks 2, 8, 9) contain no behavior changes
+- [ ] Ready for human review before merge/deploy
