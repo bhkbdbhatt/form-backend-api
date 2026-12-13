@@ -117,7 +117,7 @@ export class FakeD1 {
   ): { row?: Record<string, unknown>; rows: Record<string, unknown>[]; changes: number } {
     const none = { rows: [], changes: 0 };
 
-    if (sql === 'SELECT * FROM forms WHERE id = ?') {
+    if (sql.startsWith('SELECT ') && sql.includes('FROM forms WHERE id = ?')) {
       const row = this.forms.get(String(args[0]));
       return row ? { row: { ...row } as Record<string, unknown>, rows: [], changes: 0 } : none;
     }

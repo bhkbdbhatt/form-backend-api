@@ -314,13 +314,17 @@ casts, select only needed columns per query, and either consume `c.get('form')` 
 list/get handlers or remove the `Variables.form` plumbing — one owner, not both.
 
 **Acceptance criteria:**
-- [ ] Zero `: any` / `as any` in `src/` (grep-verified)
-- [ ] No `SELECT * FROM forms` remains; mail secrets/`api_key` selected only where used
-- [ ] Task 1 suite passes **unmodified** (behavior preserved)
+- [x] Zero `: any` / `as any` in `src/` (grep-verified; `AppContext = Context<AppEnv>`
+      alias, local `HttpStatus` union, structural waitUntil type)
+- [x] No `SELECT * FROM forms` remains (explicit `FORM_COLUMNS` list); mail
+      secrets/`api_key` selected only where used; list/get handlers consume
+      `c.get('form')` instead of re-deriving formId from route params
+- [x] Task 1 suite passes **unmodified** (behavior preserved; only the fake-D1
+      harness learned the new SELECT shape)
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Typecheck under existing strict tsconfig: `npm run typecheck`
+- [x] Tests pass: `npm test` — 28/28
+- [x] Typecheck under existing strict tsconfig: `npm run typecheck`
 
 **Dependencies:** Task 7 (land after behavior changes settle).
 

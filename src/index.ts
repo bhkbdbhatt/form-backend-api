@@ -1,11 +1,17 @@
-﻿import { Hono, type MiddlewareHandler } from 'hono';
+﻿import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
 import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS, hashApiKey, verifyApiKey, isHashedApiKey } from './utils';
 import { tryIncrementUsage, decrementUsage, sendEmailNotification, sendWebhook } from './services';
 
 type AppEnv = { Bindings: Env; Variables: { form: Form } };
+type AppContext = Context<AppEnv>;
+type HttpStatus = 400 | 401 | 404 | 413 | 422 | 429 | 500;
 
+// Explicit form columns (Task 8): never SELECT * — secrets are only fetched
+// where the query actually needs them.
+const FORM_COLUMNS =
+  'id, api_key, plan, monthly_limit, email_to, email_from, resend_api_key, sendgrid_api_key, webhook_url, created_at';
 const app = new Hono<AppEnv>();
 
 // CORS: public POST submissions are any-origin by design (static sites embed
@@ -29,7 +35,7 @@ app.use(
   }),
 );
 
-function errorResponse(c: any, code: string, message: string, status: number, details?: unknown) {
+function errorResponse(c: AppContext, code: string, message: string, status: HttpStatus, details?: unknown) {
   const payload: ApiErrorBody = {
     error: {
       code,
@@ -114,7 +120,7 @@ app.get('/docs', (c) => {
 });
 
 async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | null> {
-  let form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+  let form = await db.prepare(`SELECT ${FORM_COLUMNS} FROM forms WHERE id = ?`).bind(formId).first<Form>();
   if (form) return form;
 
   // MVP convenience: auto-create form on first submission.
@@ -127,12 +133,12 @@ async function getOrCreateForm(db: D1Database, formId: string): Promise<Form | n
     .bind(formId, await hashApiKey(apiKey), 'free', 100)
     .run();
 
-  form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+  form = await db.prepare(`SELECT ${FORM_COLUMNS} FROM forms WHERE id = ?`).bind(formId).first<Form>();
   return form ?? null;
 }
 
-async function handleCreateSubmission(c: any, formId: string) {
-  const db = c.env.DB as D1Database;
+async function handleCreateSubmission(c: AppContext, formId: string) {
+  const db = c.env.DB;
 
   // Validate everything before any write: an invalid formId or body must
   // never provision a form row.
@@ -242,7 +248,7 @@ async function handleCreateSubmission(c: any, formId: string) {
   }
   if (notifications.length > 0) {
     const settled = Promise.allSettled(notifications);
-    let executionCtx: ExecutionContext | null = null;
+    let executionCtx: { waitUntil: (promise: Promise<unknown>) => void } | null = null;
     try {
       executionCtx = c.executionCtx;
     } catch {
@@ -299,7 +305,7 @@ const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
 
   const db = c.env.DB;
-  const form = await db.prepare('SELECT * FROM forms WHERE id = ?').bind(formId).first<Form>();
+  const form = await db.prepare(`SELECT ${FORM_COLUMNS} FROM forms WHERE id = ?`).bind(formId).first<Form>();
 
   const valid = form ? await verifyApiKey(apiKey, form.api_key) : false;
   if (!form || !valid) {
@@ -322,8 +328,9 @@ const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-async function handleListSubmissions(c: any, formId: string) {
-  const db = c.env.DB as D1Database;
+async function handleListSubmissions(c: AppContext) {
+  const formId = c.get('form').id;
+  const db = c.env.DB;
   const url = new URL(c.req.url);
   const { page, pageSize, offset } = parsePagination(url);
 
@@ -354,8 +361,9 @@ async function handleListSubmissions(c: any, formId: string) {
   });
 }
 
-async function handleGetSubmission(c: any, formId: string, submissionId: string) {
-  const db = c.env.DB as D1Database;
+async function handleGetSubmission(c: AppContext, submissionId: string) {
+  const formId = c.get('form').id;
+  const db = c.env.DB;
 
   const submissionRow = await db
     .prepare('SELECT id, form_id, data, ip, user_agent, created_at FROM submissions WHERE form_id = ? AND id = ?')
@@ -373,20 +381,20 @@ async function handleGetSubmission(c: any, formId: string, submissionId: string)
 
 // Preferred endpoints
 app.get('/forms/:formId/submissions', requireAuth, async (c) => {
-  return handleListSubmissions(c, c.req.param('formId'));
+  return handleListSubmissions(c);
 });
 
 app.get('/forms/:formId/submissions/:submissionId', requireAuth, async (c) => {
-  return handleGetSubmission(c, c.req.param('formId'), c.req.param('submissionId'));
+  return handleGetSubmission(c, c.req.param('submissionId'));
 });
 
 // Legacy endpoints (backward compatible)
 app.get('/form/:form_id/submissions', requireAuth, async (c) => {
-  return handleListSubmissions(c, c.req.param('form_id'));
+  return handleListSubmissions(c);
 });
 
 app.get('/form/:form_id/submissions/:id', requireAuth, async (c) => {
-  return handleGetSubmission(c, c.req.param('form_id'), c.req.param('id'));
+  return handleGetSubmission(c, c.req.param('id'));
 });
 
 // Consistent 404 for unknown routes

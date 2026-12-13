@@ -58,7 +58,7 @@ dimension that applies to a Worker API today.
 
 | Metric | Today (2026-12-13, `df96320`) | Direction |
 |--------|-------------------------------|-----------|
-| Project coverage (lines) | **88.42%** (191/216, measured 2026-12-13 after Task 7; `index.ts` 90.83%, `services.ts` 76.36%, `utils.ts` 100%) | Must not fall below 87.92% (baseline − 0.5pt tolerance) without a CONSTRAINTS.md edit |
+| Project coverage (lines) | **88.58%** (194/219, measured 2026-12-13 after Task 8; `index.ts` 91.04%, `services.ts` 76.36%, `utils.ts` 100%) | Must not fall below 88.08% (baseline − 0.5pt tolerance) without a CONSTRAINTS.md edit |
 | Worker bundle (raw / gzip) | 98.43 KiB / 24.51 KiB (`wrangler deploy --dry-run`, re-verified 2026-12-13) | Must not grow past the ceiling above without a CONSTRAINTS.md edit |
 | Lint findings | No linter installed (broken `.eslintrc.js` deleted by Task 2; never replaced) | Zero errors once a linter is installed; tool choice recorded there. Until then `tsc` strict + floor guard are the static gates |
 | Dependency vulnerabilities ≥ high (prod, `--omit=dev`) | **0** since Task 2 | Must stay 0; enforced row above owns the gate |
