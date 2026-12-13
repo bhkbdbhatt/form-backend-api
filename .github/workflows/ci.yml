@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Types, floor guard, tests with coverage
+        run: npm run check:task
+
+      - name: Bundle ceiling
+        run: npm run check:bundle
+
+      - name: Architecture boundaries
+        run: npm run check:arch
+
+      - name: Dependency vulnerabilities (high or above block)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Secret scanning (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Dependency scanning (OSV)
+        uses: google/osv-scanner-action/osv-scanner-action@v2.2.0
+        with:
+          scan-args: '-r ./'
+
+      - name: Code scanning (Semgrep, high severity and above)
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >-
+            p/default
+        env:
+          SEMGREP_RULES: p/default

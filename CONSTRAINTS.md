@@ -34,14 +34,14 @@ empty-catch swallows are the two rollback deletes covered by E1.
 
 | Dimension | Rule | Checked by | Runs at | Status/install |
 |-----------|------|-----------|---------|----------------|
-| Types | Zero type errors | `npx tsc --noEmit` | every edit (BUILD, <5s) | Today: **pass** (exit 0). `typecheck` script added by Task 2 |
-| Floor guard | No new suppressions/stubs/skips/secrets in the diff | floor-guard script from Task 11 (diff-scoped, exit 0/1/2); until then the grep in the Floor-verification note below | every edit (BUILD) | Today: pass with E1 |
-| Coverage (changed lines) | ≥ 80% of changed lines covered, once a runner exists | `vitest run --coverage` intersected with `git diff` (no second test run) | task end (VERIFY, ≤90s), CI | *Pending install*: Task 1 harness + Task 11 wiring. Today: no runner, 0% — warn-only by posture |
-| Security: dependencies | Nothing at **high** or above | `npm audit --omit=dev` (local, today); `osv-scanner scan source -r .` (CI, Task 11) | task end, CI (SHIP) | Today: **fail** — 1 high via unused `zod` (GHSA-mrhx-c7xc-m3w5), cleared by Task 2. Warn until 2026-12-27, then blocks |
-| Security: secrets | No secrets in source | `gitleaks dir . --redact --no-banner` (CI-only install, Task 11) | CI (SHIP) | *Pending install*. Today: manual grep clean, no tool |
-| Security: code | Nothing at high/critical (incl. legacy `ERROR`) | `semgrep scan --config p/default --strict` scoped to changed paths (CI, Task 11) | REVIEW, CI | *Pending install* |
-| Performance: bundle | Worker gzip ≤ **24.63 KiB** (= today's 24.51 KiB + 0.5% ratchet tolerance) | `npx wrangler deploy --dry-run` → parse `Total Upload` (wrapped by `check:bundle`, Task 11) | task end, CI | Today: **pass** — measured 98.43 KiB / gzip 24.51 KiB at `df96320` (wrangler 3.114). Raising the ceiling requires editing this row with a reason |
-| Architecture | `services.ts` → `types` only; `utils.ts` → no `src/` imports; `types.ts` → nothing; `index.ts` → anything in `src/` | `depcruise src` (Task 11) | task end, CI | *Pending install*. Today: passes by inspection of the 4 files' imports; no tool |
+| Types | Zero type errors | `npm run typecheck` (`tsc --noEmit`) | every edit (BUILD, <5s) | **Pass** — verified repeatedly, exit 0 |
+| Floor guard | No new suppressions/stubs/skips/secrets in the diff | `node scripts/floor-guard.mjs` (diff-scoped, exit 0/1/2; `--all` for full scan) | every edit (BUILD) | **Pass with E1** — planted `@ts-ignore` file verified exit 1 on 2026-12-13, clean exit 0 after removal |
+| Coverage (changed lines) | ≥ 80% of changed lines covered | `vitest run --coverage` (v8, lcov in `coverage/`) intersected with `git diff` at review (no second test run; intersection is manual until scripted) | task end (VERIFY, ≤90s), CI | **Reporting installed** (Task 11). Baseline 2026-12-13: **70.46% lines** project-wide (`services.ts` notifications uncovered — Tasks 5/7 tests target this). Changed-line ≥80% applies per task diff |
+| Security: dependencies | Nothing at **high** or above | `npm audit --omit=dev --audit-level=high` (local + CI); `osv-scanner scan source -r .` (CI workflow, pending first CI run) | task end, CI (SHIP) | **Pass (prod)** — 0 vulnerabilities `--omit=dev` since Task 2 removed `zod`. Planted control verified: temp project with `zod@3.23.8` audits exit 1 at high. Full audit incl. devDeps still reports findings (wrangler/vitest transitives) — outside this row's `--omit=dev` scope, tracked by warn posture |
+| Security: secrets | No secrets in source | `gitleaks dir . --redact --no-banner` (CI workflow step, pending first CI run) | CI (SHIP) | **CI-wired, unverified until first CI run**. Locally: manual grep clean, no tool installed |
+| Security: code | Nothing at high/critical (incl. legacy `ERROR`) | `semgrep scan --config p/default --strict` (CI workflow step, pending first CI run) | REVIEW, CI | **CI-wired, unverified until first CI run** |
+| Performance: bundle | Worker gzip ≤ **24.63 KiB** (= 24.51 KiB measured at `df96320` + 0.5% ratchet tolerance) | `npm run check:bundle` (wrangler dry-run → parse `Total Upload`) | task end, CI | **Pass** — 98.43 KiB / gzip 24.51 KiB re-verified 2026-12-13 post-Tasks 1–2 (zod was never bundled). Raising the ceiling requires editing this row with a reason, in the same commit that grows the bundle |
+| Architecture | `services.ts` → `types` only; `utils.ts` → no `src/` imports; `types.ts` → nothing; `index.ts` → anything in `src/` | `npm run check:arch` (`depcruise src`, `.dependency-cruiser.cjs`) | task end, CI | **Pass** — planted `services.ts → index.ts` import verified exit 2 firing both rules, restored clean 2026-12-13 |
 
 Lifecycle budgets (decided 2026-12-13): BUILD = types + floor guard on changed
 files, <5s. VERIFY = related tests + changed-line coverage, ≤90s at task end.
@@ -58,17 +58,17 @@ dimension that applies to a Worker API today.
 
 | Metric | Today (2026-12-13, `df96320`) | Direction |
 |--------|-------------------------------|-----------|
-| Project coverage | 0% (no test runner exists) | Must not fall below the baseline recorded when Task 1 lands; ratchet tolerance 0.5% |
-| Worker bundle (raw / gzip) | 98.43 KiB / 24.51 KiB (`wrangler deploy --dry-run`) | Must not grow past the ceiling above without a CONSTRAINTS.md edit |
-| Lint findings | No working linter (`.eslintrc.js` extends a tsconfig; eslint not installed) | Zero errors once Task 2/11 installs one; tool choice recorded there |
-| Dependency vulnerabilities ≥ high | 1 (unused `zod`) | → 0 via Task 2; enforced row above owns the gate |
+| Project coverage (lines) | **70.46%** (105/149, measured 2026-12-13 after Tasks 1+11; `index.ts` 80.58%, `services.ts` 25%, `utils.ts` 100%) | Must not fall below 69.96% (baseline − 0.5pt tolerance) without a CONSTRAINTS.md edit; expected to rise as Tasks 5/7 add notification/limit tests |
+| Worker bundle (raw / gzip) | 98.43 KiB / 24.51 KiB (`wrangler deploy --dry-run`, re-verified 2026-12-13) | Must not grow past the ceiling above without a CONSTRAINTS.md edit |
+| Lint findings | No linter installed (broken `.eslintrc.js` deleted by Task 2; never replaced) | Zero errors once a linter is installed; tool choice recorded there. Until then `tsc` strict + floor guard are the static gates |
+| Dependency vulnerabilities ≥ high (prod, `--omit=dev`) | **0** since Task 2 | Must stay 0; enforced row above owns the gate |
 
-Scripts to be added by Task 11 must mirror this file (convenience only):
+Scripts added by Task 11 mirror this file (convenience only; on drift this file wins):
 
 ```json
 {
   "scripts": {
-    "check:fast": "tsc --noEmit && node scripts/floor-guard.mjs",
+    "check:fast": "npm run typecheck && node scripts/floor-guard.mjs",
     "check:task": "npm run check:fast && vitest run --coverage",
     "check:bundle": "node scripts/check-bundle.mjs",
     "check:arch": "depcruise src",
@@ -77,7 +77,7 @@ Scripts to be added by Task 11 must mirror this file (convenience only):
 }
 ```
 
-Floor-verification note (until the Task 11 guard exists): search the diff for
+Floor-verification note (fallback if the guard itself is in question): search the diff for
 `@ts-ignore|eslint-disable|istanbul ignore|Stryker disable|nosemgrep|gitleaks:allow|Not implemented|catch\(\(\) => \{\}\)|\.skip\(` — any hit blocks merge
 unless an Exceptions row covers that path.
 

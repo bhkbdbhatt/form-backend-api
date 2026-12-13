@@ -92,26 +92,32 @@ are machine-wide (gitleaks, osv-scanner, Semgrep) run in CI only — declared in
 the CONSTRAINTS.md "Runs at" column, not installed on every laptop.
 
 **Acceptance criteria:**
-- [ ] `check:fast` (tsc + floor guard) runs in <5s and **fails** on a deliberate
-      violation (temporary `@ts-ignore` / empty catch in a scratch change),
-      passes on the clean tree except exception E1's two known sites
-- [ ] `check:task` (fast + tests with coverage) completes ≤90s; changed-line
+- [x] `check:fast` (tsc + floor guard) runs in <5s and **fails** on a deliberate
+      violation (planted `@ts-ignore` file: exit 1; removed: exit 0 — verified
+      2026-12-13), passes on the clean tree except exception E1's two known sites
+- [x] `check:task` (fast + tests with coverage) completes ≤90s; changed-line
       coverage is computable from its lcov + `git diff` with no second test run
-- [ ] `check:bundle` parses `wrangler deploy --dry-run` output and fails above
-      gzip 24.63 KiB; passes at today's measured 24.51 KiB
-- [ ] `check:arch` (`depcruise src`) encodes the CONSTRAINTS.md import rules and
-      passes on today's 4-file graph
+      (baseline recorded in CONSTRAINTS.md: 70.46% lines)
+- [x] `check:bundle` parses `wrangler deploy --dry-run` output and fails above
+      gzip 24.63 KiB (verdict logic self-tested both ways); passes at measured
+      24.51 KiB (real run 2026-12-13)
+- [x] `check:arch` (`depcruise src`) encodes the CONSTRAINTS.md import rules and
+      passes on today's 4-file graph (planted services→index import: exit 2,
+      both rules fired, restored clean)
 - [ ] Each scanner command fails on a planted violation and passes a clean
       control before being called enforced (incl. below-threshold severity case
-      for the dependency audit)
-- [ ] `AGENTS.md` pointer exists (done 2026-12-13); no `CLAUDE.md` created —
+      for the dependency audit) — **locally verified for `npm audit` only**
+      (temp-dir `zod@3.23.8` plant: exit 1 at high; clean tree: exit 0).
+      Semgrep/gitleaks/osv-scanner are wired in CI only (not installed locally)
+      and remain **unverified until the first CI run** — see CONSTRAINTS.md
+- [x] `AGENTS.md` pointer exists (done 2026-12-13); no `CLAUDE.md` created —
       no such harness config in this repo
 
 **Verification:**
-- [ ] Tests pass: `npm run check:task`
-- [ ] Typecheck: `npm run typecheck`
-- [ ] Manual check: plant-and-revert one violation per checker; record results
-      in the commit description
+- [x] Tests pass: `npm run check:task`
+- [x] Typecheck: `npm run typecheck`
+- [x] Manual check: plant-and-revert one violation per checker; results recorded
+      in the Task 11 commit description
 
 **Dependencies:** Task 1 (coverage runner), Task 2 (`typecheck` script). Q1
 must be answered first.
@@ -129,11 +135,11 @@ if it grows past that.
 
 ## Checkpoint: After Tasks 1, 2, 11 (Foundation)
 
-- [ ] Full test suite passes unmodified by Task 2
-- [ ] `npx tsc --noEmit` / `npm run typecheck` clean
-- [ ] `npm audit` clean
-- [ ] Floor guard passes (E1 sites only); bundle within ceiling; `depcruise` clean
-- [ ] Record post-Task-1 project-coverage baseline in CONSTRAINTS.md (ratchet start)
+- [x] Full test suite passes unmodified by Task 2
+- [x] `npx tsc --noEmit` / `npm run typecheck` clean
+- [x] `npm audit --omit=dev` clean (0 vulns; full audit incl. devDeps still reports wrangler/vitest transitive findings, outside the prod gate)
+- [x] Floor guard passes (E1 sites only); bundle within ceiling (24.51 ≤ 24.63 KiB); `depcruise` clean
+- [x] Record post-Task-1 project-coverage baseline in CONSTRAINTS.md (70.46% lines, ratchet start)
 - [ ] Manual check: `wrangler dev` smoke — POST a submission, GET it back with auth
 - [ ] Review with human before proceeding
 

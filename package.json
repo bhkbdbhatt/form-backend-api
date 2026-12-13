@@ -8,13 +8,20 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "check:fast": "npm run typecheck && node scripts/floor-guard.mjs",
+    "check:task": "npm run check:fast && vitest run --coverage",
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "check:arch": "depcruise src",
+    "check:full": "npm run check:task && npm run check:bundle && npm run check:arch && npm audit --omit=dev"
   },
   "keywords": [],
   "author": "",
   "license": "MIT",
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241022.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "dependency-cruiser": "^18.9.1",
     "typescript": "^5.6.3",
     "vitest": "^5.1.2",
     "wrangler": "^3.78.12"
