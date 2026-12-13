@@ -217,28 +217,41 @@ async function handleCreateSubmission(c: any, formId: string) {
     return errorResponse(c, 'INTERNAL_ERROR', 'Failed to store submission', 500);
   }
 
-  // Optionally send email notification (worker-level or form-level secrets)
+  // Notifications are best-effort and off the response path (Task 7): email
+  // and webhook run concurrently, each failure is logged, and the 201 never
+  // waits on a third party. In tests (no executionCtx) we await settlement so
+  // fetch mocks are observable after the response.
+  const notifications: Promise<unknown>[] = [];
   const hasEmailConfig = !!(form.email_to && (form.resend_api_key || form.sendgrid_api_key || c.env.RESEND_API_KEY || c.env.SENDGRID_API_KEY));
   if (hasEmailConfig) {
-    try {
-      await sendEmailNotification(form, body, c.env);
-    } catch (e) {
-      // Don't fail the request if notification fails
-      console.error('Email notification failed:', e);
-    }
+    notifications.push(
+      sendEmailNotification(form, body, c.env).catch((e) =>
+        console.error('Email notification failed:', e),
+      ),
+    );
   }
-
-  // Optionally fire webhook
   if (form.webhook_url) {
-    try {
-      await sendWebhook(form.webhook_url, {
+    notifications.push(
+      sendWebhook(form.webhook_url, {
         form_id: formId,
         submission_id: submissionId,
         data: body,
         created_at: createdAt,
-      });
-    } catch (e) {
-      console.error('Webhook failed:', e);
+      }).catch((e) => console.error('Webhook failed:', e)),
+    );
+  }
+  if (notifications.length > 0) {
+    const settled = Promise.allSettled(notifications);
+    let executionCtx: ExecutionContext | null = null;
+    try {
+      executionCtx = c.executionCtx;
+    } catch {
+      executionCtx = null;
+    }
+    if (executionCtx) {
+      executionCtx.waitUntil(settled);
+    } else {
+      await settled;
     }
   }
 

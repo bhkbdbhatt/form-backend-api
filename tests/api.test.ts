@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/index';
 import { getMonthKey, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS } from '../src/utils';
+import { isSafeWebhookUrl, sendWebhook } from '../src/services';
 import { FakeD1 } from './fake-d1';
 
 function setup(formOverrides: Parameters<FakeD1['seedForm']>[0] = {}) {
@@ -344,5 +345,86 @@ describe('task 6: hashed keys + scoped CORS', () => {
       headers: { ...authHeaders, Origin: 'https://evil.example' },
     }, allowEnv as never);
     expect(getDenied2.headers.get('access-control-allow-origin')).not.toBe('*');
+  });
+});
+
+describe('task 7: bounded notifications', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('classifies webhook URL safety (https public only)', () => {
+    expect(isSafeWebhookUrl('https://hooks.example.com/hook')).toBe(true);
+    expect(isSafeWebhookUrl('http://hooks.example.com/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://127.0.0.1/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://10.0.0.5/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://172.16.0.1/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://172.31.255.255/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://172.32.0.1/hook')).toBe(true);
+    expect(isSafeWebhookUrl('https://192.168.1.1/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://169.254.169.254/latest/meta-data')).toBe(false);
+    expect(isSafeWebhookUrl('https://100.64.0.1/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://[::1]/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://localhost/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://printer.local/hook')).toBe(false);
+    expect(isSafeWebhookUrl('https://user:pass@hooks.example.com/hook')).toBe(false);
+    expect(isSafeWebhookUrl('not a url')).toBe(false);
+  });
+
+  it('times out a hanging webhook fetch via AbortSignal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          );
+        }),
+    );
+    const started = Date.now();
+    await expect(sendWebhook('https://hooks.example.com/hook', { x: 1 }, 50)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('skips unsafe webhook URLs without fetching, still stores and returns 201', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { db, env } = setup({ webhook_url: 'http://127.0.0.1:8080/hook' });
+
+    const res = await post(env, 'test-form', { x: 1 });
+    expect(res.status).toBe(201);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(db.submissions.size).toBe(1);
+  });
+
+  it('fires a safe https webhook with the unchanged payload shape', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { env } = setup({ webhook_url: 'https://hooks.example.com/hook' });
+
+    const res = await post(env, 'test-form', { x: 1 });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { body: string }];
+    expect(url).toBe('https://hooks.example.com/hook');
+    expect(JSON.parse(init.body)).toEqual({
+      form_id: 'test-form',
+      submission_id: body.id,
+      data: { x: 1 },
+      created_at: body.submission.created_at,
+    });
+  });
+
+  it('does not fail the request when email notification fails', async () => {
+    const fetchMock = vi.fn(async () => new Response('boom', { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { db, env } = setup({ email_to: 'owner@example.com', resend_api_key: 're_test' });
+
+    const res = await post(env, 'test-form', { x: 1 });
+    expect(res.status).toBe(201);
+    expect(db.submissions.size).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('api.resend.com');
   });
 });

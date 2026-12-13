@@ -276,16 +276,18 @@ webhook URLs (https only, no private/link-local/metadata hosts), apply
 with `Promise.allSettled` so a slow third party cannot delay the 201.
 
 **Acceptance criteria:**
-- [ ] Webhook URL with non-https scheme or private/reserved host → skipped + logged,
-      submission still 201
-- [ ] Provider that never responds → request completes within the timeout budget;
-      submission still 201 and stored
-- [ ] Email and webhook run concurrently, failures logged, response unchanged
-- [ ] Happy-path notification payloads byte-identical to today
+- [x] Webhook URL with non-https scheme or private/reserved host → skipped +
+      logged (`Unsafe webhook URL` via `isSafeWebhookUrl`), submission still 201
+- [x] Provider that never responds → bounded by `AbortSignal.timeout(5000)`
+      (`NOTIFICATION_TIMEOUT_MS`); hanging-fetch test aborts at 50 ms budget
+- [x] Email and webhook run concurrently (`Promise.allSettled` + `waitUntil`
+      when an execution context exists), failures logged, response unchanged
+- [x] Happy-path notification payloads byte-identical to today (same bodies;
+      only `signal` added to fetch init)
 
 **Verification:**
-- [ ] Tests pass: `npm test` (mocked `fetch` for hang/SSRF cases)
-- [ ] Typecheck: `npm run typecheck`
+- [x] Tests pass: `npm test` (mocked `fetch` for hang/SSRF cases) — 28/28
+- [x] Typecheck: `npm run typecheck`
 
 **Dependencies:** Task 3 (touches the same post-store section of `src/index.ts`).
 
