@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import app from '../src/index';
-import { getMonthKey } from '../src/utils';
+import { getMonthKey, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS } from '../src/utils';
 import { FakeD1 } from './fake-d1';
 
 function setup(formOverrides: Parameters<FakeD1['seedForm']>[0] = {}) {
@@ -238,5 +238,47 @@ describe('task 4: validate before provisioning', () => {
     expect([...db.forms.keys()].filter((id) => id === 'race-form')).toHaveLength(1);
     expect([...db.submissions.values()].filter((s) => s.form_id === 'race-form')).toHaveLength(8);
     expect(db.usageCount('race-form', getMonthKey())).toBe(8);
+  });
+});
+
+describe('task 5: payload limits', () => {
+  const sizedBody = (bytes: number) => {
+    const overhead = '{"data":""}'.length;
+    return `{"data":"${'x'.repeat(bytes - overhead)}"}`;
+  };
+
+  it('accepts a body at exactly MAX_BODY_BYTES and rejects one byte over with 413', async () => {
+    const { db, env } = setup();
+    expect((await post(env, 'test-form', sizedBody(MAX_BODY_BYTES))).status).toBe(201);
+
+    const over = await post(env, 'test-form', sizedBody(MAX_BODY_BYTES + 1));
+    expect(over.status).toBe(413);
+    const body = await over.json();
+    expect(body.error.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(body.error.details).toMatchObject({ maxBytes: MAX_BODY_BYTES });
+    expect(db.submissions.size).toBe(1);
+  });
+
+  it('rejects oversize bodies before provisioning a new form', async () => {
+    const { db, env } = setup();
+    const res = await post(env, 'big-ghost', sizedBody(MAX_BODY_BYTES + 1));
+    expect(res.status).toBe(413);
+    expect(db.forms.has('big-ghost')).toBe(false);
+    expect(db.submissions.size).toBe(0);
+  });
+
+  it('accepts exactly MAX_TOP_LEVEL_KEYS keys and rejects one more with 422', async () => {
+    const { db, env } = setup();
+    const keys = (n: number) =>
+      Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]));
+
+    expect((await post(env, 'test-form', keys(MAX_TOP_LEVEL_KEYS))).status).toBe(201);
+
+    const tooMany = await post(env, 'test-form', keys(MAX_TOP_LEVEL_KEYS + 1));
+    expect(tooMany.status).toBe(422);
+    const body = await tooMany.json();
+    expect(body.error.code).toBe('VALIDATION_ERROR');
+    expect(body.error.details).toMatchObject({ maxKeys: MAX_TOP_LEVEL_KEYS });
+    expect(db.submissions.size).toBe(1);
   });
 });

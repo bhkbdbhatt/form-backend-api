@@ -1,7 +1,7 @@
 ﻿import { Hono, type MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
-import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination } from './utils';
+import { getMonthKey, generateId, getClientInfo, isPlainObject, isValidFormId, parsePagination, MAX_BODY_BYTES, MAX_TOP_LEVEL_KEYS } from './utils';
 import { tryIncrementUsage, decrementUsage, sendEmailNotification, sendWebhook } from './services';
 
 type AppEnv = { Bindings: Env; Variables: { form: Form } };
@@ -90,7 +90,7 @@ app.get('/docs', (c) => {
     ],
     errors: {
       format: '{ "error": { "code": string, "message": string, "details"?: unknown } }',
-      codes: ['BAD_REQUEST', 'UNAUTHORIZED', 'NOT_FOUND', 'VALIDATION_ERROR', 'TOO_MANY_REQUESTS', 'INTERNAL_ERROR'],
+      codes: ['BAD_REQUEST', 'UNAUTHORIZED', 'NOT_FOUND', 'VALIDATION_ERROR', 'PAYLOAD_TOO_LARGE', 'TOO_MANY_REQUESTS', 'INTERNAL_ERROR'],
     },
   });
 });
@@ -125,10 +125,20 @@ async function handleCreateSubmission(c: any, formId: string) {
     });
   }
 
-  // Parse JSON body (boundary validation)
+  // Read raw text first so the byte ceiling is enforced on the wire size,
+  // before parsing or provisioning anything.
+  const rawBody = await c.req.text();
+  const bodyBytes = new TextEncoder().encode(rawBody).length;
+  if (bodyBytes > MAX_BODY_BYTES) {
+    return errorResponse(c, 'PAYLOAD_TOO_LARGE', 'Request body exceeds size limit', 413, {
+      maxBytes: MAX_BODY_BYTES,
+      receivedBytes: bodyBytes,
+    });
+  }
+
   let body: unknown;
   try {
-    body = await c.req.json();
+    body = JSON.parse(rawBody);
   } catch {
     return errorResponse(c, 'BAD_REQUEST', 'Request body must be valid JSON', 400);
   }
@@ -137,6 +147,14 @@ async function handleCreateSubmission(c: any, formId: string) {
     return errorResponse(c, 'VALIDATION_ERROR', 'Submission body must be a JSON object', 422, {
       expected: 'object',
       received: Array.isArray(body) ? 'array' : body === null ? 'null' : typeof body,
+    });
+  }
+
+  const keyCount = Object.keys(body).length;
+  if (keyCount > MAX_TOP_LEVEL_KEYS) {
+    return errorResponse(c, 'VALIDATION_ERROR', 'Submission has too many top-level keys', 422, {
+      maxKeys: MAX_TOP_LEVEL_KEYS,
+      receivedKeys: keyCount,
     });
   }
 

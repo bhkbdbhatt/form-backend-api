@@ -217,17 +217,16 @@ worker's choosing — hand-rolled checks preferred over re-adding `zod` (see Tas
 Thresholds from Q4 as named constants.
 
 **Acceptance criteria:**
-- [ ] Body over the agreed byte ceiling → 413 (consistent error shape), nothing stored
-- [ ] Bodies over the agreed top-level key ceiling → 422, nothing stored
-- [ ] Normal documented payloads (README example) still succeed unchanged
-- [ ] Limits are named constants in one place, referenced by tests at the boundary
-      values (ceiling −1 passes, ceiling +1 rejected)
+- [x] Body over the agreed byte ceiling → 413 (`PAYLOAD_TOO_LARGE`), nothing stored
+- [x] Bodies over the agreed top-level key ceiling → 422, nothing stored
+- [x] Normal documented payloads (README example) still succeed unchanged
+- [x] Limits are named constants (`MAX_BODY_BYTES`/`MAX_TOP_LEVEL_KEYS` in
+      `src/utils.ts`), referenced by tests at the boundary values (exactly at
+      ceiling passes, ceiling +1 rejected; Q4 defaults adopted: 64 KiB / 100 keys)
 
 **Verification:**
-- [ ] Tests pass: `npm test`
-- [ ] Typecheck: `npm run typecheck`
-
-**Dependencies:** Task 4 (validation step now runs first).
+- [x] Tests pass: `npm test` — 20/20
+- [x] Typecheck: `npm run typecheck`
 
 **Files likely touched:** `src/index.ts`, `src/utils.ts`, `src/types.ts`, `tests/`
 

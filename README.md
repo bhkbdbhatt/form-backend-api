@@ -86,7 +86,7 @@ All errors use a consistent shape:
 }
 ```
 
-Common codes: `BAD_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR`.
+Common codes: `BAD_REQUEST`, `UNAUTHORIZED`, `NOT_FOUND`, `VALIDATION_ERROR`, `PAYLOAD_TOO_LARGE`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR`.
 
 ## Legacy Endpoints (backward compatible)
 These still work, but prefer the `/forms/...` routes above:

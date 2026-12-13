@@ -1,4 +1,9 @@
-﻿export function getMonthKey(date: Date = new Date()): string {
+﻿/** Max raw request body bytes accepted for a submission (Task 5 ceiling). */
+export const MAX_BODY_BYTES = 64 * 1024;
+/** Max top-level keys in a submission object. */
+export const MAX_TOP_LEVEL_KEYS = 100;
+
+export function getMonthKey(date: Date = new Date()): string {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, '0');
   return `${year}-${month}`;
