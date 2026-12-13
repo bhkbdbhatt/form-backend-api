@@ -26,17 +26,17 @@ they are specified here, not yet enforced, and must not be reported as passing.
 - No weakening of this file, coverage thresholds, or severity levels in the
   same change that is failing them
 
-Floor status today: **passes with exception E1** (below). Verified 2026-12-13:
-zero suppression comments, stubs, test skips, or secrets in `src/`; the only
-empty-catch swallows are the two rollback deletes covered by E1.
+Floor status today: **passes clean** — no active exceptions (E1 closed by
+Task 3, 2026-12-13). Verified: zero suppression comments, stubs, test skips,
+secrets, or empty-catch swallows in `src/`.
 
 ## Enforced with numbers
 
 | Dimension | Rule | Checked by | Runs at | Status/install |
 |-----------|------|-----------|---------|----------------|
 | Types | Zero type errors | `npm run typecheck` (`tsc --noEmit`) | every edit (BUILD, <5s) | **Pass** — verified repeatedly, exit 0 |
-| Floor guard | No new suppressions/stubs/skips/secrets in the diff | `node scripts/floor-guard.mjs` (diff-scoped, exit 0/1/2; `--all` for full scan) | every edit (BUILD) | **Pass with E1** — planted `@ts-ignore` file verified exit 1 on 2026-12-13, clean exit 0 after removal |
-| Coverage (changed lines) | ≥ 80% of changed lines covered | `vitest run --coverage` (v8, lcov in `coverage/`) intersected with `git diff` at review (no second test run; intersection is manual until scripted) | task end (VERIFY, ≤90s), CI | **Reporting installed** (Task 11). Baseline 2026-12-13: **70.46% lines** project-wide (`services.ts` notifications uncovered — Tasks 5/7 tests target this). Changed-line ≥80% applies per task diff |
+| Floor guard | No new suppressions/stubs/skips/secrets in the diff | `node scripts/floor-guard.mjs` (diff-scoped, exit 0/1/2; `--all` for full scan) | every edit (BUILD) | **Pass** — planted `@ts-ignore` file verified exit 1 on 2026-12-13, clean exit 0 after removal; E1 closed by Task 3 |
+| Coverage (changed lines) | ≥ 80% of changed lines covered | `vitest run --coverage` (v8, lcov in `coverage/`) intersected with `git diff` at review (no second test run; intersection is manual until scripted) | task end (VERIFY, ≤90s), CI | **Reporting installed** (Task 11). Baseline 2026-12-13: **73.5% lines** project-wide, updated after Task 3 (`services.ts` notifications still uncovered — Task 7 tests target this). Changed-line ≥80% applies per task diff |
 | Security: dependencies | Nothing at **high** or above | `npm audit --omit=dev --audit-level=high` (local + CI); `osv-scanner scan source -r .` (CI workflow, pending first CI run) | task end, CI (SHIP) | **Pass (prod)** — 0 vulnerabilities `--omit=dev` since Task 2 removed `zod`. Planted control verified: temp project with `zod@3.23.8` audits exit 1 at high. Full audit incl. devDeps still reports findings (wrangler/vitest transitives) — outside this row's `--omit=dev` scope, tracked by warn posture |
 | Security: secrets | No secrets in source | `gitleaks dir . --redact --no-banner` (CI workflow step, pending first CI run) | CI (SHIP) | **CI-wired, unverified until first CI run**. Locally: manual grep clean, no tool installed |
 | Security: code | Nothing at high/critical (incl. legacy `ERROR`) | `semgrep scan --config p/default --strict` (CI workflow step, pending first CI run) | REVIEW, CI | **CI-wired, unverified until first CI run** |
@@ -58,7 +58,7 @@ dimension that applies to a Worker API today.
 
 | Metric | Today (2026-12-13, `df96320`) | Direction |
 |--------|-------------------------------|-----------|
-| Project coverage (lines) | **70.46%** (105/149, measured 2026-12-13 after Tasks 1+11; `index.ts` 80.58%, `services.ts` 25%, `utils.ts` 100%) | Must not fall below 69.96% (baseline − 0.5pt tolerance) without a CONSTRAINTS.md edit; expected to rise as Tasks 5/7 add notification/limit tests |
+| Project coverage (lines) | **73.5%** (111/151, measured 2026-12-13 after Task 3; `index.ts` 84.46%, `services.ts` 29.41%, `utils.ts` 100%) | Must not fall below 73.0% (baseline − 0.5pt tolerance) without a CONSTRAINTS.md edit; expected to rise as Tasks 5/7 add notification/limit tests |
 | Worker bundle (raw / gzip) | 98.43 KiB / 24.51 KiB (`wrangler deploy --dry-run`, re-verified 2026-12-13) | Must not grow past the ceiling above without a CONSTRAINTS.md edit |
 | Lint findings | No linter installed (broken `.eslintrc.js` deleted by Task 2; never replaced) | Zero errors once a linter is installed; tool choice recorded there. Until then `tsc` strict + floor guard are the static gates |
 | Dependency vulnerabilities ≥ high (prod, `--omit=dev`) | **0** since Task 2 | Must stay 0; enforced row above owns the gate |
@@ -85,7 +85,7 @@ unless an Exceptions row covers that path.
 
 | ID | Rule | Path | Reason | Owner | Expires |
 |----|------|------|--------|-------|---------|
-| E1 | No empty-catch swallows | `src/index.ts:160,166` (`.catch(() => {})` on rollback deletes) | Best-effort rollback in the store-then-delete quota flow; removed entirely by the increment-first redesign in `tasks/todo.md` Task 3 | repo maintainer | 2027-03-13 (90 days) or when Task 3 lands, whichever is sooner |
+| E1 (closed 2026-12-13) | No empty-catch swallows | was `src/index.ts:160,166` rollback deletes | Closed by Task 3: increment-first quota (`tryIncrementUsage`/`decrementUsage`) removed the store-then-delete flow and both swallow sites; guard E1 allowance deleted | repo maintainer | closed |
 
 Exception lifetime default: 90 days. An exception with no owner or an expiry
 over a year out is itself a review finding.

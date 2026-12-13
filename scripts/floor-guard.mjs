@@ -22,10 +22,6 @@ const PATTERNS = [
   ['empty-catch-swallow', /\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/],
 ];
 
-// Exception E1 (CONSTRAINTS.md): up to 2 rollback-delete swallows in
-// src/index.ts are tolerated until Task 3 removes them.
-const E1 = { file: 'src/index.ts', pattern: /\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/, max: 2 };
-
 function git(args) {
   return execFileSync('git', args, { encoding: 'utf8' });
 }
@@ -38,13 +34,9 @@ function* walk(dir) {
   }
 }
 
-function scanLine(file, line, lineno, findings, e1Budget) {
+function scanLine(file, line, lineno, findings) {
   for (const [name, re] of PATTERNS) {
     if (!re.test(line)) continue;
-    if (E1.file === file && name === 'empty-catch-swallow' && e1Budget.left > 0) {
-      e1Budget.left -= 1;
-      continue;
-    }
     findings.push(`${file}:${lineno} [${name}] ${line.trim()}`);
   }
 }
@@ -52,7 +44,6 @@ function scanLine(file, line, lineno, findings, e1Budget) {
 function main() {
   const all = process.argv.includes('--all');
   const findings = [];
-  const e1Budget = { left: E1.max };
   try {
     if (all) {
       for (const root of SCAN_ROOTS) {
@@ -61,7 +52,7 @@ function main() {
           if (file === SELF) continue;
           readFileSync(p, 'utf8')
             .split('\n')
-            .forEach((line, i) => scanLine(file, line, i + 1, findings, e1Budget));
+            .forEach((line, i) => scanLine(file, line, i + 1, findings));
         }
       }
     } else {
@@ -81,7 +72,7 @@ function main() {
           continue;
         }
         if (file && raw.startsWith('+') && !raw.startsWith('+++')) {
-          if (file !== SELF) scanLine(file, raw.slice(1), newLine, findings, e1Budget);
+          if (file !== SELF) scanLine(file, raw.slice(1), newLine, findings);
           newLine += 1;
         } else if (raw.startsWith(' ')) {
           newLine += 1;
@@ -93,7 +84,7 @@ function main() {
         if (file === SELF) continue;
         readFileSync(file, 'utf8')
           .split('\n')
-          .forEach((line, i) => scanLine(file, line, i + 1, findings, e1Budget));
+          .forEach((line, i) => scanLine(file, line, i + 1, findings));
       }
     }
   } catch (err) {

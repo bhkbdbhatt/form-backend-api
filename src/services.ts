@@ -1,38 +1,52 @@
 ﻿import type { Env, Form } from './types';
 
-export async function checkAndIncrementUsage(
+const INCREMENT_USAGE_SQL =
+  'UPDATE usage SET count = count + 1 WHERE form_id = ? AND month = ? AND count < ?';
+const INSERT_USAGE_ROW_SQL =
+  'INSERT OR IGNORE INTO usage (form_id, month, count) VALUES (?, ?, 1)';
+
+/**
+ * Atomically claim one unit of monthly quota. Returns true only when this
+ * call incremented (or created) the counter; false when the limit is
+ * already reached. A true result is always counted — callers must
+ * decrementUsage() if they then fail to store the submission.
+ */
+export async function tryIncrementUsage(
   db: D1Database,
   formId: string,
   monthlyLimit: number,
   monthKey: string
 ): Promise<boolean> {
-  // Atomically increment existing row only if count < limit.
-  // Returns true if the increment was applied, false if the limit is reached.
-  const updateResult = await db.prepare(
-    'UPDATE usage SET count = count + 1 WHERE form_id = ? AND month = ? AND count < ?'
-  ).bind(formId, monthKey, monthlyLimit).run();
+  if (monthlyLimit <= 0) return false;
 
-  if (updateResult.meta.changes > 0) {
-    return true;
-  }
+  const updated = await db
+    .prepare(INCREMENT_USAGE_SQL)
+    .bind(formId, monthKey, monthlyLimit)
+    .run();
+  if (updated.meta.changes > 0) return true;
 
-  // Row may not exist yet; insert with count = 1.
-  // INSERT OR IGNORE handles races where another request created the row first.
-  const insertResult = await db.prepare(
-    'INSERT OR IGNORE INTO usage (form_id, month, count) VALUES (?, ?, 1)'
-  ).bind(formId, monthKey).run();
+  // Row may not exist yet; INSERT OR IGNORE handles the create race.
+  const inserted = await db.prepare(INSERT_USAGE_ROW_SQL).bind(formId, monthKey).run();
+  if (inserted.meta.changes > 0) return true; // count = 1 <= limit (limit >= 1 here)
 
-  if (insertResult.meta.changes > 0) {
-    return true;
-  }
+  // A concurrent request created the row between our UPDATE and INSERT.
+  // Retry the conditional increment once so this call is counted exactly once.
+  const retried = await db
+    .prepare(INCREMENT_USAGE_SQL)
+    .bind(formId, monthKey, monthlyLimit)
+    .run();
+  return retried.meta.changes > 0;
+}
 
-  // Row existed but count >= limit (or was created by a concurrent request).
-  // This also covers a race where another request incremented after our failed update.
-  const usage = await db.prepare(
-    'SELECT count FROM usage WHERE form_id = ? AND month = ?'
-  ).bind(formId, monthKey).first<{ count: number }>();
-
-  return !!(usage && usage.count < monthlyLimit);
+export async function decrementUsage(
+  db: D1Database,
+  formId: string,
+  monthKey: string
+): Promise<void> {
+  await db
+    .prepare('UPDATE usage SET count = count - 1 WHERE form_id = ? AND month = ? AND count > 0')
+    .bind(formId, monthKey)
+    .run();
 }
 
 export async function sendEmailNotification(

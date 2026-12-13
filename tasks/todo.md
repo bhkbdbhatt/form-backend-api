@@ -154,16 +154,16 @@ rejects everything, and the `count < limit`-without-increment fall-through in
 `src/index.ts:142-171`.
 
 **Acceptance criteria:**
-- [ ] `monthly_limit = 0` → every submission rejected 429, nothing stored
-- [ ] Concurrent burst of N > limit against a fresh form → exactly `limit`
+- [x] `monthly_limit = 0` → every submission rejected 429, nothing stored
+- [x] Concurrent burst of N > limit against a fresh form → exactly `limit`
       submissions stored **and** counted; the rest get 429; `usage.count == limit`
-- [ ] No path stores a submission without counting it (grep: no INSERT before a
-      successful quota increment; rollback = decrement only if the INSERT fails)
-- [ ] Failure to record usage still returns 500 and stores nothing
+- [x] No path stores a submission without counting it (increment-first; rollback
+      = `decrementUsage` only if the INSERT fails; store-then-delete gone, E1 closed)
+- [x] Failure to record usage still returns 500 and stores nothing
 
 **Verification:**
-- [ ] Tests pass: `npm test` (incl. new concurrency/limit-0 cases)
-- [ ] Typecheck: `npm run typecheck`
+- [x] Tests pass: `npm test` (incl. new concurrency/limit-0 cases) — 14/14
+- [x] Typecheck: `npm run typecheck`
 
 **Dependencies:** Task 1. Sequential with Task 4 (both edit `src/index.ts`).
 

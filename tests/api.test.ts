@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import app from '../src/index';
+import { getMonthKey } from '../src/utils';
 import { FakeD1 } from './fake-d1';
 
 function setup(formOverrides: Parameters<FakeD1['seedForm']>[0] = {}) {
@@ -160,5 +161,49 @@ describe('characterization: legacy routes', () => {
 
     const one = await app.request(`/form/test-form/submissions/${id}`, { headers: authHeaders }, env as never);
     expect(one.status).toBe(200);
+  });
+});
+
+describe('task 3: atomic quota', () => {
+  it('rejects everything when monthly_limit is 0 and stores/counts nothing', async () => {
+    const { db, env } = setup({ monthly_limit: 0 });
+    const res = await post(env, 'test-form', { n: 1 });
+    expect(res.status).toBe(429);
+    expect(db.submissions.size).toBe(0);
+    expect(db.usageCount('test-form', getMonthKey())).toBe(0);
+  });
+
+  it('admits exactly `limit` of a concurrent burst and counts exactly those', async () => {
+    const { db, env } = setup({ monthly_limit: 5 });
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => post(env, 'test-form', { n: i })),
+    );
+    const statuses = results.map((r) => r.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 201, 201, 201, 201, 429, 429, 429, 429, 429, 429, 429]);
+    expect(db.submissions.size).toBe(5);
+    expect(db.usageCount('test-form', getMonthKey())).toBe(5);
+  });
+
+  it('decrements the reservation when the submission insert fails', async () => {
+    const { db, env } = setup({ monthly_limit: 2 });
+    db.failNextSubmissionInsert = true;
+    const failed = await post(env, 'test-form', { n: 1 });
+    expect(failed.status).toBe(500);
+    expect(db.submissions.size).toBe(0);
+    expect(db.usageCount('test-form', getMonthKey())).toBe(0);
+
+    const ok = await post(env, 'test-form', { n: 2 });
+    expect(ok.status).toBe(201);
+    expect(db.usageCount('test-form', getMonthKey())).toBe(1);
+  });
+
+  it('stores nothing and returns 500 when recording usage fails', async () => {
+    const { db, env } = setup();
+    db.failNextUsageUpdate = true;
+    const res = await post(env, 'test-form', { n: 1 });
+    expect(res.status).toBe(500);
+    expect((await res.json()).error.code).toBe('INTERNAL_ERROR');
+    expect(db.submissions.size).toBe(0);
+    expect(db.usageCount('test-form', getMonthKey())).toBe(0);
   });
 });

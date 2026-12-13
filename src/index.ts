@@ -2,7 +2,7 @@
 import { cors } from 'hono/cors';
 import type { ApiErrorBody, Env, Form, Submission, SubmissionRow } from './types';
 import { getMonthKey, generateId, getClientInfo, isPlainObject, parsePagination } from './utils';
-import { checkAndIncrementUsage, sendEmailNotification, sendWebhook } from './services';
+import { tryIncrementUsage, decrementUsage, sendEmailNotification, sendWebhook } from './services';
 
 type AppEnv = { Bindings: Env; Variables: { form: Form } };
 
@@ -134,10 +134,27 @@ async function handleCreateSubmission(c: any, formId: string) {
     });
   }
 
-  // Store submission first so usage is only counted for successfully stored submissions
   const submissionId = generateId();
   const { ip, userAgent } = getClientInfo(c.req.raw);
   const createdAt = Math.floor(Date.now() / 1000);
+
+  // Claim quota first: a counted submission is always stored, and an
+  // over-limit request never writes a row that later needs deleting.
+  const monthKey = getMonthKey();
+  let allowed = false;
+  try {
+    allowed = await tryIncrementUsage(db, formId, form.monthly_limit, monthKey);
+  } catch (e) {
+    console.error('Usage check failed:', e);
+    return errorResponse(c, 'INTERNAL_ERROR', 'Failed to record usage', 500);
+  }
+
+  if (!allowed) {
+    return errorResponse(c, 'TOO_MANY_REQUESTS', 'Monthly submission limit reached', 429, {
+      limit: form.monthly_limit,
+      month: monthKey,
+    });
+  }
 
   try {
     await db
@@ -146,28 +163,10 @@ async function handleCreateSubmission(c: any, formId: string) {
       .run();
   } catch (e) {
     console.error('Failed to store submission:', e);
+    await decrementUsage(db, formId, monthKey).catch((err) =>
+      console.error('Failed to roll back usage count:', err),
+    );
     return errorResponse(c, 'INTERNAL_ERROR', 'Failed to store submission', 500);
-  }
-
-  // Check usage limits (after successful insert)
-  const monthKey = getMonthKey();
-  let allowed = false;
-  try {
-    allowed = await checkAndIncrementUsage(db, formId, form.monthly_limit, monthKey);
-  } catch (e) {
-    console.error('Usage check failed:', e);
-    // Best-effort rollback to avoid uncounted stored submissions.
-    await db.prepare('DELETE FROM submissions WHERE id = ?').bind(submissionId).run().catch(() => {});
-    return errorResponse(c, 'INTERNAL_ERROR', 'Failed to record usage', 500);
-  }
-
-  if (!allowed) {
-    // Remove the submission we just stored since we're over the limit
-    await db.prepare('DELETE FROM submissions WHERE id = ?').bind(submissionId).run().catch(() => {});
-    return errorResponse(c, 'TOO_MANY_REQUESTS', 'Monthly submission limit reached', 429, {
-      limit: form.monthly_limit,
-      month: monthKey,
-    });
   }
 
   // Optionally send email notification (worker-level or form-level secrets)

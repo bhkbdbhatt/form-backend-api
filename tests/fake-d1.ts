@@ -37,6 +37,10 @@ interface UsageRow {
 const normalize = (sql: string) => sql.replace(/\s+/g, ' ').trim();
 
 export class FakeD1 {
+  /** Test hook: next submissions INSERT throws (and clears the flag). */
+  failNextSubmissionInsert = false;
+  /** Test hook: next usage UPDATE throws (and clears the flag). */
+  failNextUsageUpdate = false;
   forms = new Map<string, FormRow>();
   submissions = new Map<string, SubmissionRow>();
   usage = new Map<string, UsageRow>();
@@ -162,6 +166,14 @@ export class FakeD1 {
         string | null,
         number,
       ];
+      if (this.failNextSubmissionInsert) {
+        this.failNextSubmissionInsert = false;
+        throw new Error('injected submissions insert failure');
+      }
+      if (this.failNextSubmissionInsert) {
+        this.failNextSubmissionInsert = false;
+        throw new Error('injected submissions insert failure');
+      }
       if (this.submissions.has(id)) {
         throw new Error('UNIQUE constraint failed: submissions.id');
       }
@@ -210,6 +222,14 @@ export class FakeD1 {
       sql ===
       'UPDATE usage SET count = count + 1 WHERE form_id = ? AND month = ? AND count < ?'
     ) {
+      if (this.failNextUsageUpdate) {
+        this.failNextUsageUpdate = false;
+        throw new Error('injected usage update failure');
+      }
+      if (this.failNextUsageUpdate) {
+        this.failNextUsageUpdate = false;
+        throw new Error('injected usage update failure');
+      }
       const row = this.usage.get(`${args[0]}|${args[1]}`);
       if (!row || row.count >= Number(args[2])) return none;
       row.count += 1;
